@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.vite_cache/
+test-results/
+.env.local
+public/mediapipe/

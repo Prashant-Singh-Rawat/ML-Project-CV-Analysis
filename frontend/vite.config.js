@@ -5,8 +5,8 @@ import react from '@vitejs/plugin-react'
 // https://vite.dev/config/
 export default defineConfig({
   // GitHub Actions CI: use repo-scoped base for GitHub Pages
-  // Netlify / localhost: use root '/'
-  base: (process.env.GITHUB_ACTIONS && !process.env.NETLIFY) ? '/ML-Project-CV-Analysis/' : '/',
+  // Vercel / Netlify / localhost: use root '/'
+  base: (process.env.GITHUB_ACTIONS && !process.env.NETLIFY && !process.env.VERCEL) ? '/ML-Project-CV-Analysis/' : '/',
   plugins: [react()],
   cacheDir: '.vite_cache',
   server: {

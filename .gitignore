@@ -42,3 +42,6 @@ backend/ml_pipeline/model.pkl
 *.sqlite
 backend/auth/*.db
 backend/auth/*.sqlite
+
+# Vercel local link metadata
+.vercel/

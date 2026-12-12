@@ -18,7 +18,7 @@ services:
       # Production frontend URL for CORS allowlist.
       # Add comma-separated origins if you have additional frontends.
       - key: ALLOWED_ORIGINS
-        value: "https://tonyaicv.netlify.app"
+        value: "https://tonycv-ai.vercel.app,https://tonyaicv.netlify.app"
       # Used by the keep-alive self-ping task inside main.py.
       - key: RENDER_EXTERNAL_URL
         value: "https://ml-project-cv-analysis.onrender.com"

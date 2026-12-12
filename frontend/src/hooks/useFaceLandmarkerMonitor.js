@@ -68,37 +68,31 @@ export function useFaceLandmarkerMonitor({ videoRef, canvasRef, enabled, streamA
         const vision = await import('@mediapipe/tasks-vision');
         const { FilesetResolver, FaceLandmarker } = vision;
         const base = import.meta.env.BASE_URL || '/';
-        const wasmPath = `${base.replace(/\/$/, '')}/mediapipe/wasm`;
+        const localWasmPath = `${base.replace(/\/$/, '')}/mediapipe/wasm`;
+        const cdnWasmPath = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
 
-        let filesetResolver;
-        try {
-          filesetResolver = await FilesetResolver.forVisionTasks(wasmPath);
-        } catch {
-          filesetResolver = await FilesetResolver.forVisionTasks(
-            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm'
-          );
+        let instance = null;
+        for (const wasmUrl of [localWasmPath, cdnWasmPath]) {
+          for (const delegate of ['GPU', 'CPU']) {
+            try {
+              const resolver = await FilesetResolver.forVisionTasks(wasmUrl);
+              instance = await FaceLandmarker.createFromOptions(resolver, {
+                baseOptions: {
+                  modelAssetPath: FACE_LANDMARKER_MODEL_URL,
+                  delegate,
+                },
+                runningMode: 'VIDEO',
+                numFaces: 1,
+              });
+              if (instance) break;
+            } catch {
+              instance = null;
+            }
+          }
+          if (instance) break;
         }
-
-        let instance;
-        try {
-          instance = await FaceLandmarker.createFromOptions(filesetResolver, {
-            baseOptions: {
-              modelAssetPath: FACE_LANDMARKER_MODEL_URL,
-              delegate: 'GPU',
-            },
-            runningMode: 'VIDEO',
-            numFaces: 1,
-          });
-        } catch {
-          // Fallback to CPU delegate if WebGL GPU delegate isn't available
-          instance = await FaceLandmarker.createFromOptions(filesetResolver, {
-            baseOptions: {
-              modelAssetPath: FACE_LANDMARKER_MODEL_URL,
-              delegate: 'CPU',
-            },
-            runningMode: 'VIDEO',
-            numFaces: 1,
-          });
+        if (!instance) {
+          throw new Error('Could not initialize MediaPipe FaceLandmarker from local or CDN WASM.');
         }
 
         if (cancelled) {
