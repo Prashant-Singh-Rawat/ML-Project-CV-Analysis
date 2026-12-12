@@ -1,127 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { FiUploadCloud, FiBriefcase, FiAward, FiArrowRight, FiMic, FiMicOff, FiX, FiChevronDown, FiCheck, FiSearch, FiUser, FiUsers, FiStar } from 'react-icons/fi';
-
-const COMPANY_META = {
-  Google:    { color: '#4285F4', bg: 'rgba(66,133,244,0.12)',  icon: '🔵' },
-  Amazon:    { color: '#FF9900', bg: 'rgba(255,153,0,0.12)',   icon: '📦' },
-  Microsoft: { color: '#00A4EF', bg: 'rgba(0,164,239,0.12)',  icon: '🪟' },
-  Meta:      { color: '#1877F2', bg: 'rgba(24,119,242,0.12)', icon: '🌐' },
-  Apple:     { color: '#A2AAAD', bg: 'rgba(162,170,173,0.12)', icon: '🍎' },
-  Netflix:   { color: '#E50914', bg: 'rgba(229,9,20,0.12)',   icon: '🎬' },
-  Infosys:   { color: '#007DC1', bg: 'rgba(0,125,193,0.12)', icon: '💼' },
-  TCS:       { color: '#A100FF', bg: 'rgba(161,0,255,0.12)',  icon: '🏢' },
-  Oracle:    { color: '#F80000', bg: 'rgba(248,0,0,0.12)',    icon: '🔴' },
-  IBM:       { color: '#1F70C1', bg: 'rgba(31,112,193,0.12)', icon: '🔷' },
-  Adobe:     { color: '#FF0000', bg: 'rgba(255,0,0,0.12)',    icon: '🎨' },
-};
-
-const CompanyDropdown = ({ value, onChange, companies }) => {
-  const [open, setOpen]         = useState(false);
-  const [search, setSearch]     = useState('');
-  const dropdownRef             = useRef(null);
-  const searchRef               = useRef(null);
-
-  useEffect(() => {
-    const handler = (e) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
-        setOpen(false);
-        setSearch('');
-      }
-    };
-    if (open) {
-      document.addEventListener('mousedown', handler);
-    }
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  useEffect(() => {
-    if (open && searchRef.current) {
-      setTimeout(() => searchRef.current?.focus(), 100);
-    }
-  }, [open]);
-
-  const filtered = companies.filter(c =>
-    c.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const selected = companies.find(c => c === value);
-  const meta = selected ? (COMPANY_META[selected] || { color: '#8b5cf6', bg: 'rgba(139,92,246,0.12)', icon: '🏢' }) : null;
-
-  return (
-    <div ref={dropdownRef} className="relative w-full" style={{ zIndex: open ? 1000 : 1 }}>
-      <button
-        id="company-dropdown-trigger"
-        type="button"
-        onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center gap-3 px-4 py-3 border border-slate-200 rounded-xl bg-white text-left transition-all"
-      >
-        {selected ? (
-          <>
-            <span className="flex items-center justify-center w-8 h-8 rounded-lg shrink-0 text-lg" style={{ background: meta.bg }}>
-              {meta.icon}
-            </span>
-            <span className="flex-1 text-slate-800 font-bold truncate">{selected}</span>
-          </>
-        ) : (
-          <>
-            <FiBriefcase size={18} className="text-slate-500 shrink-0" />
-            <span className="flex-1 text-slate-400 text-sm font-medium">Select a company (Optional)</span>
-          </>
-        )}
-        <FiChevronDown size={18} className={`shrink-0 transition-transform text-slate-500 ${open ? 'rotate-180' : ''}`} />
-      </button>
-
-      {open && (
-        <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden" style={{ zIndex: 1001 }}>
-          {companies.length > 5 && (
-            <div className="p-2 border-b border-slate-100">
-              <div className="relative">
-                <FiSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  ref={searchRef}
-                  type="text"
-                  value={search}
-                  onChange={e => setSearch(e.target.value)}
-                  placeholder="Search company..."
-                  className="w-full rounded-lg py-2 pl-9 pr-3 text-sm text-slate-800 border border-slate-200 outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="max-h-60 overflow-y-auto p-1.5 custom-scrollbar bg-white">
-            {filtered.length === 0 ? (
-              <div className="py-4 text-center text-slate-400 text-sm">No companies found</div>
-            ) : filtered.map(company => {
-              const m = COMPANY_META[company] || { color: '#8b5cf6', bg: 'rgba(139,92,246,0.12)', icon: '🏢' };
-              const isSelected = company === value;
-              return (
-                <button
-                  key={company}
-                  type="button"
-                  onClick={() => {
-                    onChange(company);
-                    setOpen(false);
-                    setSearch('');
-                  }}
-                  className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-all ${isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50'}`}
-                >
-                  <span className="flex items-center justify-center w-8 h-8 rounded-lg shrink-0 text-lg" style={{ background: m.bg }}>
-                    {m.icon}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium truncate text-slate-800">{company}</div>
-                  </div>
-                  {isSelected && <FiCheck size={16} className="text-blue-500 shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
+import { FiUploadCloud, FiBriefcase, FiAward, FiArrowRight, FiUser, FiUsers, FiStar } from 'react-icons/fi';
+import api from '../services/api';
+import CompanySearchCombobox from './common/CompanySearchCombobox';
 
 /**
  * Stage-driven loading configuration.
@@ -182,14 +62,42 @@ const ANALYSIS_STAGES = {
   },
 };
 
-const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
+const ACCEPTED_MIME_TYPES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+]);
+
+const isSupportedCvFile = (file) => {
+  if (!file) return false;
+  const name = (file.name || '').toLowerCase();
+  return (
+    name.endsWith('.pdf') ||
+    name.endsWith('.docx') ||
+    name.endsWith('.png') ||
+    name.endsWith('.jpg') ||
+    name.endsWith('.jpeg') ||
+    name.endsWith('.webp') ||
+    ACCEPTED_MIME_TYPES.has(file.type)
+  );
+};
+
+const InputForm = ({ onAnalyze, isLoading, analysisStage }) => {
   const [cvFile, setCvFile]             = useState(null);
   const [cgpa, setCgpa]                 = useState('');
   const [targetCompany, setTargetCompany] = useState('');
+  const [targetRole, setTargetRole]     = useState('');
+  const [suggestedRoles, setSuggestedRoles] = useState([]);
+  const [customJd, setCustomJd]         = useState('');
+  const [showJdInput, setShowJdInput]   = useState(false);
   const [githubUrl, setGithubUrl]       = useState('');
   const [experienceLevel, setExperienceLevel] = useState('fresher');
-  const [, setDragOver]         = useState(false);
-  const [elapsed, setElapsed]           = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const [elapsed, setElapsed] = useState(0);
   const elapsedRef                      = useRef(null);
   // Track whether we've already started (to show retry hint)
   const [hasAttempted, setHasAttempted] = useState(false);
@@ -252,6 +160,24 @@ const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
     return () => clearInterval(elapsedRef.current);
   }, [isLoading]);
 
+  useEffect(() => {
+    const comp = (targetCompany || '').trim();
+    if (!comp) {
+      setSuggestedRoles([]);
+      return undefined;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.get('/features/positions', { params: { company: comp }, timeout: 8000 });
+        const titles = (res.data?.positions || []).map((p) => p.title).filter(Boolean);
+        setSuggestedRoles(Array.from(new Set(titles)));
+      } catch {
+        setSuggestedRoles([]);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [targetCompany]);
+
   // Resolve the current stage config from the analysisStage prop
   const activeStage = ANALYSIS_STAGES[analysisStage] || ANALYSIS_STAGES.connecting;
 
@@ -270,28 +196,41 @@ const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
 
   const _removeSkill = (skill) => setDetectedSkills(prev => prev.filter(s => s !== skill));
 
+  const validateAndSetFile = (file) => {
+    if (!file) return;
+    if (!isSupportedCvFile(file)) {
+      setFileError('Please upload a PDF, DOCX, or PNG/JPG/WEBP resume image.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setFileError('File is too large. Please upload a file under 10 MB.');
+      return;
+    }
+    setFileError('');
+    setCvFile(file);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!cvFile) {
-      alert('Please upload your Resume/CV PDF file.');
+      setFileError('Please upload your Resume/CV (PDF, DOCX, or Image).');
       return;
     }
-    // Validate file type client-side (backend also validates independently)
-    if (!cvFile.name.toLowerCase().endsWith('.pdf') && cvFile.type !== 'application/pdf') {
-      alert('Only PDF files are supported. Please upload a .pdf file.');
+    if (!isSupportedCvFile(cvFile)) {
+      setFileError('Please upload a PDF, DOCX, or PNG/JPG/WEBP resume image.');
       return;
     }
-    // Validate file size client-side (5 MB limit)
-    if (cvFile.size > 5 * 1024 * 1024) {
-      alert('File is too large. Please upload a PDF under 5 MB.');
+    if (cvFile.size > 10 * 1024 * 1024) {
+      setFileError('File is too large. Please upload a file under 10 MB.');
       return;
     }
-    // Create form data — the File object stays in React state (cvFile),
-    // so the user does not need to re-select the file on retry.
+    setFileError('');
     const fd = new FormData();
     fd.append('cv_file', cvFile);
     if (cgpa) fd.append('cgpa', parseFloat(cgpa));
     if (targetCompany) fd.append('target_company', targetCompany);
+    if (targetRole) fd.append('target_role', targetRole);
+    if (customJd.trim()) fd.append('job_description', customJd.trim());
     if (githubUrl) fd.append('github_url', githubUrl);
     fd.append('experience_level', experienceLevel);
 
@@ -302,19 +241,10 @@ const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
     e.preventDefault();
     setDragOver(false);
     const file = e.dataTransfer.files[0];
-    if (file && file.type === 'application/pdf') {
-      setCvFile(file);
-    } else {
-      alert("Please upload a PDF file.");
-    }
+    validateAndSetFile(file);
   };
 
   const _supportsVoice = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
-
-  const companyList = companies && companies.length > 0 ? companies : [
-    "Google", "Amazon", "Microsoft", "Meta", "Apple",
-    "Netflix", "Infosys", "TCS", "Oracle", "IBM", "Adobe"
-  ];
 
   const inputCls = "w-full border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/40 bg-white transition";
 
@@ -326,16 +256,22 @@ const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
         </div>
         <div>
           <h2 className="text-xl font-bold text-slate-800">Optimize Your CV</h2>
-          <p className="text-slate-400 text-xs mt-0.5">Simply upload your resume PDF and we'll instantly grade & customize it.</p>
+          <p className="text-slate-400 text-xs mt-0.5">Upload PDF, DOCX, or a Resume Photo — scored against live company job descriptions.</p>
         </div>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* File Upload Zone */}
         <div>
-          <label className="block text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">Resume / CV (PDF Only)</label>
+          <label className="block text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">Resume / CV (PDF, DOCX, or Image)</label>
           <div
-            className={`border-2 border-dashed rounded-3xl p-8 flex flex-col items-center justify-center gap-4 cursor-pointer transition-all ${cvFile ? 'border-blue-500 bg-blue-50/10' : 'border-slate-200 hover:border-blue-400 bg-slate-50/50'}`}
+            className={`border-2 border-dashed rounded-3xl p-8 flex flex-col items-center justify-center gap-4 cursor-pointer transition-all ${
+              dragOver
+                ? 'border-[#3569F6] bg-[#E7EDFF]/40 scale-[1.01]'
+                : cvFile
+                ? 'border-[#3569F6] bg-[#E7EDFF]/20'
+                : 'border-slate-200 hover:border-[#3569F6] bg-slate-50/50'
+            }`}
             onClick={() => document.getElementById('cv-upload').click()}
             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
             onDragLeave={() => setDragOver(false)}
@@ -344,31 +280,36 @@ const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
             <input
               id="cv-upload"
               type="file"
-              accept=".pdf"
+              accept=".pdf,.docx,.png,.jpg,.jpeg,.webp"
               className="hidden"
-              onChange={(e) => setCvFile(e.target.files[0])}
+              onChange={(e) => validateAndSetFile(e.target.files[0])}
             />
-            <div className={`p-4 rounded-2xl transition-all ${cvFile ? 'bg-blue-500 text-white' : 'bg-slate-100 text-slate-400'}`}>
+            <div className={`p-4 rounded-2xl transition-all ${cvFile ? 'bg-[#3569F6] text-white' : 'bg-slate-100 text-slate-500'}`}>
               <FiUploadCloud size={28} />
             </div>
             <div className="text-center">
-              <p className="text-slate-700 font-bold text-sm">
+              <p className="text-slate-800 font-bold text-sm">
                 {cvFile ? cvFile.name : 'Click to upload or drag & drop'}
               </p>
-              <p className="text-slate-400 text-xs mt-1">
-                {cvFile ? `${(cvFile.size / 1024 / 1024).toFixed(2)} MB • PDF` : 'PDF only • Max 5MB'}
+              <p className="text-slate-500 text-xs mt-1">
+                {cvFile ? `${(cvFile.size / 1024 / 1024).toFixed(2)} MB • Ready for AI analysis` : 'PDF, DOCX, PNG, JPG, or WEBP • Max 10MB'}
               </p>
             </div>
             {cvFile && (
               <button
                 type="button"
-                onClick={(e) => { e.stopPropagation(); setCvFile(null); }}
-                className="text-xs text-red-500 hover:underline mt-2 font-bold"
+                onClick={(e) => { e.stopPropagation(); setCvFile(null); setFileError(''); }}
+                className="text-xs text-red-600 hover:underline mt-1 font-bold"
               >
                 Remove File
               </button>
             )}
           </div>
+          {fileError && (
+            <p role="alert" className="mt-2 text-xs font-semibold text-red-600">
+              {fileError}
+            </p>
+          )}
         </div>
 
         {/* CGPA & Company Fields (Optional) */}
@@ -391,14 +332,54 @@ const InputForm = ({ onAnalyze, isLoading, companies, analysisStage }) => {
 
           <div>
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-2 uppercase tracking-wide">
-              <FiBriefcase size={14} /> Target Company <span className="text-slate-400 font-normal">(Optional)</span>
+              <FiBriefcase size={14} /> Target Company <span className="text-slate-400 font-normal">(Type any company worldwide)</span>
             </label>
-            <CompanyDropdown
+            <CompanySearchCombobox
               value={targetCompany}
               onChange={setTargetCompany}
-              companies={companyList}
+              placeholder="Search or type any company (Stripe, Razorpay, Zomato...)"
             />
           </div>
+        </div>
+
+        {/* Target Role & Optional Live/Custom JD */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+              Target Position / Post <span className="text-slate-400 font-normal">(type any role or pick discovered positions)</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowJdInput((v) => !v)}
+              className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+            >
+              {showJdInput ? 'Hide custom JD' : '+ Paste specific JD (Optional)'}
+            </button>
+          </div>
+          <input
+            type="text"
+            list="analyze-live-roles"
+            value={targetRole}
+            onChange={(e) => setTargetRole(e.target.value)}
+            placeholder="e.g. Frontend Engineer, SDE Intern, ML Engineer, Data Analyst..."
+            className={inputCls}
+          />
+          {suggestedRoles.length > 0 && (
+            <datalist id="analyze-live-roles">
+              {suggestedRoles.map((r) => (
+                <option key={r} value={r} />
+              ))}
+            </datalist>
+          )}
+          {showJdInput && (
+            <textarea
+              rows={3}
+              value={customJd}
+              onChange={(e) => setCustomJd(e.target.value)}
+              placeholder="Paste a specific Job Description here — otherwise TonyCV automatically fetches live Greenhouse/Lever postings for your selected company & role."
+              className={`${inputCls} resize-none`}
+            />
+          )}
         </div>
 
         {/* Experience Level */}

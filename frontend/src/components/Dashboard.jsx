@@ -419,7 +419,15 @@ const Dashboard = ({ result, metrics, onBack }) => {
   const hasBertData = Array.isArray(match_details) && match_details.length > 0;
 
   const statusColor = placement_probability > 75 ? '#10b981' : placement_probability > 45 ? '#f59e0b' : '#ef4444';
-  const reasons = generateReasons(placement_probability, skill_match_pct, matched_skills, missing_skills);
+  const reasons = Array.isArray(result?.score_explanation) && result.score_explanation.length > 0
+    ? result.score_explanation
+    : generateReasons(placement_probability, skill_match_pct, matched_skills, missing_skills);
+  const compMetrics = result?.comparison_metrics || {
+    skill_match: skill_match_pct,
+    industry_avg: 72,
+    top_candidate: 92,
+  };
+  const jdContext = result?.jd_context || null;
   const skillPlan = generateSkillPlan(missing_skills);
   const weeklyRoutine = generateWeeklyRoutine(skillPlan);
   const totalUpskillHours = skillPlan.reduce((sum, s) => sum + s.hours, 0);
@@ -516,7 +524,15 @@ const Dashboard = ({ result, metrics, onBack }) => {
   return (
     <div className="space-y-6 max-w-6xl mx-auto relative">
       {showSettings && <SettingsModal metrics={metrics} onClose={() => setShowSettings(false)} />}
-      <BiometricInterview isOpen={isBiometricOpen} onClose={() => setIsBiometricOpen(false)} />
+      <BiometricInterview
+        isOpen={isBiometricOpen}
+        onClose={() => setIsBiometricOpen(false)}
+        cvText={result?.cv_text || ''}
+        targetCompany={jdContext?.jd_company || ''}
+        targetRole={result?.target_role || result?.hiring_analysis?.best_fit_role || 'Software Engineer'}
+        jdText={jdContext?.jd_text || ''}
+        skills={matched_skills || []}
+      />
       <AIAvatar placement_probability={placement_probability} missing_skills={missing_skills} result={result} />
 
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -586,12 +602,19 @@ const Dashboard = ({ result, metrics, onBack }) => {
             </div>
 
             <div className="glass-card p-8 col-span-1">
-               <h3 className="text-lg font-bold text-slate-800 mb-6">Comparison Metrics</h3>
+               <div className="flex items-center justify-between gap-2 mb-6">
+                 <h3 className="text-lg font-bold text-slate-800">Comparison Metrics</h3>
+                 {jdContext && (
+                   <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-600 border border-blue-200">
+                     {jdContext.jd_company} · {jdContext.jd_source}
+                   </span>
+                 )}
+               </div>
                <div className="space-y-4">
                  {[
-                   { label: 'Skill Match', value: skill_match_pct, color: '#8b5cf6' },
-                   { label: 'Industry Avg', value: 72, color: '#3b82f6' },
-                   { label: 'Top Candidate', value: 92, color: '#10b981' }
+                   { label: 'Skill Match', value: compMetrics.skill_match ?? skill_match_pct, color: '#8b5cf6' },
+                   { label: 'Industry Avg', value: compMetrics.industry_avg ?? 72, color: '#3b82f6' },
+                   { label: 'Top Candidate', value: compMetrics.top_candidate ?? 92, color: '#10b981' }
                  ].map(m => (
                    <div key={m.label}>
                      <div className="flex justify-between text-xs text-slate-500 mb-1">
@@ -607,17 +630,32 @@ const Dashboard = ({ result, metrics, onBack }) => {
             </div>
 
             <div className="glass-card p-8 lg:col-span-2">
-              <h3 className="text-lg font-bold text-slate-800 mb-6">Why Your Score is {placement_probability}%</h3>
-              <div className="space-y-3">
-                {reasons.map((r, i) => (
-                  <div key={i} className="p-4 rounded-xl flex gap-4" style={{ background: impactColors[r.impact].bg, border: `1px solid ${impactColors[r.impact].border}` }}>
-                    <div className="w-10 h-10 rounded-lg flex items-center justify-center font-black text-xs" style={{ background: impactColors[r.impact].border, color: impactColors[r.impact].text }}>{r.pct}%</div>
-                    <div className="flex-1">
-                      <div className="font-bold text-sm" style={{ color: impactColors[r.impact].text }}>{r.factor} ({r.impact} Impact)</div>
-                      <p className="text-slate-500 text-xs mt-1">{r.detail}</p>
-                    </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <h3 className="text-lg font-bold text-slate-800">Why Your Score is {placement_probability}%</h3>
+                {jdContext?.jd_title && (
+                  <div className="text-xs text-slate-500 flex items-center gap-2">
+                    <span>Evaluated against: <strong>{jdContext.jd_title}</strong> ({jdContext.jd_company})</span>
+                    {jdContext.jd_url && (
+                      <a href={jdContext.jd_url} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold hover:underline">
+                        View Live Posting ↗
+                      </a>
+                    )}
                   </div>
-                ))}
+                )}
+              </div>
+              <div className="space-y-3">
+                {reasons.map((r, i) => {
+                  const styleSet = impactColors[r.impact] || impactColors.Medium;
+                  return (
+                    <div key={i} className="p-4 rounded-xl flex gap-4" style={{ background: styleSet.bg, border: `1px solid ${styleSet.border}` }}>
+                      <div className="w-10 h-10 rounded-lg flex items-center justify-center font-black text-xs shrink-0" style={{ background: styleSet.border, color: styleSet.text }}>{r.pct}%</div>
+                      <div className="flex-1">
+                        <div className="font-bold text-sm" style={{ color: styleSet.text }}>{r.factor} ({r.impact} Impact)</div>
+                        <p className="text-slate-600 text-xs mt-1">{r.detail}</p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
             {/* ── Industry Benchmark Comparison ── */}

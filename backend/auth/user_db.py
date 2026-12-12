@@ -6,8 +6,13 @@ _default_db_path = os.path.join(os.path.dirname(__file__), "users.db")
 DATABASE_PATH = os.getenv("DB_PATH", _default_db_path)
 
 def get_connection():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DATABASE_PATH, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA busy_timeout=10000;")
+        conn.execute("PRAGMA journal_mode=WAL;")
+    except sqlite3.OperationalError:
+        pass
     return conn
 
 
@@ -82,7 +87,9 @@ def create_user(
             ),
         )
         conn.commit()
-        return get_user_by_email(email)
+        c.execute("SELECT * FROM users WHERE email = ?", (email,))
+        row = c.fetchone()
+        return dict(row) if row else None
     except sqlite3.IntegrityError:
         return None
     finally:

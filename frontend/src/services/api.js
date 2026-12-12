@@ -20,10 +20,11 @@
 
 import axios from 'axios';
 import axiosRetry from 'axios-retry';
+import { markBackendUnhealthy } from './backendReady';
 
 // ── Base URL resolution ────────────────────────────────────────────────────
 // Priority: VITE_API_URL env var → localhost fallback for dev → production URL
-const API_BASE_URL =
+export const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   (typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' ||
@@ -31,9 +32,11 @@ const API_BASE_URL =
     ? 'http://localhost:8000'
     : 'https://ml-project-cv-analysis.onrender.com');
 
+export const AUTH_TIMEOUT_MS = 25000;
+
 // ── Axios instance ─────────────────────────────────────────────────────────
-// 180s timeout covers the full /analyze processing time.
-// The health-gate in resumeAnalysis.js manages the cold-start wait separately.
+// 180s timeout covers heavy ML /analyze requests.
+// Fast auth endpoints override this per-call with AUTH_TIMEOUT_MS.
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 180000, // 180 seconds
@@ -80,6 +83,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (!error.response && error.name !== 'AbortError' && error.name !== 'CanceledError') {
+      markBackendUnhealthy();
+    }
     // Log non-cancellation errors to console for debugging
     if (error.name !== 'AbortError' && error.name !== 'CanceledError') {
       const status = error.response?.status;

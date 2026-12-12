@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { FiArrowRight, FiClock } from 'react-icons/fi';
 import api from '../services/api';
 import { ensureBackendReady } from '../services/backendReady';
+import EditorialPageHeader from '../components/layout/EditorialPageHeader';
 
 function getCurrentUser() {
   try {
@@ -17,20 +20,23 @@ function formatDate(value) {
 }
 
 function SkillList({ title, items, tone }) {
-  const color = tone === 'good' ? 'bg-green-50 text-green-700 border-green-200' : 'bg-red-50 text-red-700 border-red-200';
+  const color =
+    tone === 'good'
+      ? 'bg-[#E3EDDF] text-[#1E7348] border-[#1E7348]/25'
+      : 'bg-[#F8DCC7]/60 text-[#9A3412] border-[#C2561A]/25';
   return (
     <div>
-      <h3 className="text-sm font-black text-slate-800 mb-3">{title}</h3>
+      <h3 className="font-display text-sm font-bold text-[#101114] mb-3">{title}</h3>
       {items?.length ? (
         <div className="flex flex-wrap gap-2">
-          {items.map(item => (
-            <span key={item} className={`text-xs font-bold px-3 py-1.5 rounded-full border ${color}`}>
+          {items.map((item) => (
+            <span key={item} className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${color}`}>
               {item}
             </span>
           ))}
         </div>
       ) : (
-        <p className="text-sm text-slate-500">No changes detected.</p>
+        <p className="text-sm text-[#525560]">No changes detected.</p>
       )}
     </div>
   );
@@ -38,24 +44,32 @@ function SkillList({ title, items, tone }) {
 
 function SectionChange({ title, change }) {
   return (
-    <div className="border border-slate-200 rounded-2xl p-4 bg-white">
-      <h3 className="text-sm font-black text-slate-800 mb-3">{title}</h3>
+    <div className="border border-[#101114]/10 rounded-2xl p-5 bg-white">
+      <h3 className="font-display text-sm font-bold text-[#101114] mb-3">{title}</h3>
       <div className="grid md:grid-cols-2 gap-4">
         <div>
-          <p className="text-xs font-black text-green-600 mb-2">Added</p>
+          <p className="text-xs font-bold text-[#1E7348] mb-2">Added</p>
           {change?.added?.length ? (
-            <ul className="space-y-1 text-sm text-slate-700">
-              {change.added.map(item => <li key={item}>+ {item}</li>)}
+            <ul className="space-y-1 text-sm text-[#525560]">
+              {change.added.map((item) => (
+                <li key={item}>+ {item}</li>
+              ))}
             </ul>
-          ) : <p className="text-sm text-slate-500">None</p>}
+          ) : (
+            <p className="text-sm text-[#787B87]">None</p>
+          )}
         </div>
         <div>
-          <p className="text-xs font-black text-red-600 mb-2">Removed</p>
+          <p className="text-xs font-bold text-[#C2561A] mb-2">Removed</p>
           {change?.removed?.length ? (
-            <ul className="space-y-1 text-sm text-slate-700">
-              {change.removed.map(item => <li key={item}>- {item}</li>)}
+            <ul className="space-y-1 text-sm text-[#525560]">
+              {change.removed.map((item) => (
+                <li key={item}>- {item}</li>
+              ))}
             </ul>
-          ) : <p className="text-sm text-slate-500">None</p>}
+          ) : (
+            <p className="text-sm text-[#787B87]">None</p>
+          )}
         </div>
       </div>
     </div>
@@ -75,11 +89,11 @@ export default function ResumeHistoryPage() {
     if (!user?.id) return;
     setLoading(true);
     ensureBackendReady()
-      .then(isReady => {
+      .then((isReady) => {
         if (!isReady) throw new Error('Backend not ready');
         return api.get(`/resume-history/${user.id}`);
       })
-      .then(res => {
+      .then((res) => {
         const items = res.data?.versions || [];
         setVersions(items);
         if (items[1]) setBaseId(String(items[1].id));
@@ -119,83 +133,126 @@ export default function ResumeHistoryPage() {
 
   if (!user?.id) {
     return (
-      <div className="min-h-screen px-4 py-16">
-        <div className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-3xl shadow-xl p-8 text-center">
-          <h1 className="text-3xl font-black text-slate-900 mb-3">Resume History</h1>
-          <p className="text-slate-600">Sign in to save resume analyses and compare versions over time.</p>
+      <div className="min-h-screen bg-[#FBF6EF] px-4 py-16">
+        <div className="max-w-2xl mx-auto bg-white border border-[#101114]/10 rounded-3xl shadow-sm p-8 sm:p-10 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#E7EDFF] text-[#3569F6] flex items-center justify-center">
+            <FiClock size={24} aria-hidden="true" />
+          </div>
+          <h1 className="font-display text-3xl font-extrabold text-[#101114]">Resume Version History</h1>
+          <p className="text-[#525560] text-sm max-w-md mx-auto">
+            Sign in from the top navbar to save your resume analyses, track ATS score progress, and compare versions side by side.
+          </p>
+          <div className="pt-2">
+            <Link
+              to="/analyze"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#101114] hover:bg-[#3569F6] text-white text-sm font-semibold transition-colors"
+            >
+              <span>Analyze a Resume</span>
+              <FiArrowRight size={15} />
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen px-4 sm:px-6 lg:px-8 py-10">
+    <div className="min-h-screen bg-[#FBF6EF] px-4 sm:px-6 lg:px-8 py-10 pb-20">
       <div className="max-w-6xl mx-auto">
-        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mb-8">
-          <h1 className="text-4xl font-black text-slate-900 mb-2">Resume Version History</h1>
-          <p className="text-slate-600">Compare saved resume analyses to track score, skill, and section improvements.</p>
-        </motion.div>
+        <EditorialPageHeader
+          badge="Progress Tracking"
+          badgeBg="#E7EDFF"
+          badgeColor="#3569F6"
+          title="Resume Version History"
+          subtitle="Compare saved resume analyses to track ATS score, skill, and section improvements over time."
+        />
 
         {error && (
-          <div className="mb-5 bg-red-50 border border-red-200 text-red-700 rounded-2xl px-5 py-3 text-sm font-semibold">
+          <div role="alert" className="mb-5 bg-red-50 border border-red-200 text-red-700 rounded-2xl px-5 py-3 text-sm font-semibold">
             {error}
           </div>
         )}
 
         <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-1 bg-white border border-slate-200 rounded-3xl shadow-xl p-5">
-            <h2 className="text-lg font-black text-slate-900 mb-4">Saved Analyses</h2>
+          <div className="lg:col-span-1 bg-white border border-[#101114]/10 rounded-3xl shadow-sm p-6">
+            <h2 className="font-display text-lg font-bold text-[#101114] mb-4">Saved Analyses</h2>
             {loading && !versions.length ? (
-              <p className="text-sm text-slate-500">Loading history...</p>
+              <p className="text-sm text-[#525560]">Loading history...</p>
             ) : versions.length ? (
               <div className="space-y-3">
-                {versions.map(version => (
-                  <div key={version.id} className="border border-slate-200 rounded-2xl p-4">
+                {versions.map((version) => (
+                  <div key={version.id} className="border border-[#101114]/10 bg-[#FBF6EF]/50 rounded-2xl p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <p className="font-black text-slate-800">{version.resume_name}</p>
-                        <p className="text-xs text-slate-500">{formatDate(version.created_at)}</p>
+                        <p className="font-bold text-sm text-[#101114]">{version.resume_name}</p>
+                        <p className="text-xs text-[#787B87]">{formatDate(version.created_at)}</p>
                       </div>
-                      <span className="text-sm font-black text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full">
+                      <span className="text-xs font-bold text-[#3569F6] bg-[#E7EDFF] px-2.5 py-1 rounded-full">
                         {Math.round(version.ats_score || 0)}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 mt-3">{version.skills?.slice(0, 5).join(', ') || 'No skills captured'}</p>
+                    <p className="text-xs text-[#525560] mt-3">
+                      {version.skills?.slice(0, 5).join(', ') || 'No skills captured'}
+                    </p>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-slate-500">No saved analyses yet. Upload and analyse a resume to create your first version.</p>
+              <div className="rounded-2xl bg-[#F5F3EF] p-5 text-center space-y-3">
+                <p className="text-sm text-[#525560]">
+                  No saved analyses yet. Upload and analyze a resume to create your first version.
+                </p>
+                <Link
+                  to="/analyze"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3569F6] hover:underline"
+                >
+                  <span>Go to Analyzer</span>
+                  <FiArrowRight size={13} />
+                </Link>
+              </div>
             )}
           </div>
 
           <div className="lg:col-span-2 space-y-6">
-            <div className="bg-white border border-slate-200 rounded-3xl shadow-xl p-5">
-              <h2 className="text-lg font-black text-slate-900 mb-4">Compare Versions</h2>
+            <div className="bg-white border border-[#101114]/10 rounded-3xl shadow-sm p-6">
+              <h2 className="font-display text-lg font-bold text-[#101114] mb-4">Compare Versions</h2>
               <div className="grid md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-black text-slate-500 uppercase mb-2">Older version</label>
-                  <select value={baseId} onChange={e => setBaseId(e.target.value)} className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm">
+                  <label className="block text-xs font-semibold text-[#525560] uppercase mb-2">Older version</label>
+                  <select
+                    value={baseId}
+                    onChange={(e) => setBaseId(e.target.value)}
+                    className="w-full bg-[#FBF6EF]/60 border border-[#101114]/12 rounded-xl px-3 py-2.5 text-sm text-[#101114]"
+                  >
                     <option value="">Select version</option>
-                    {versions.map(version => (
-                      <option key={version.id} value={version.id}>{version.resume_name} - {formatDate(version.created_at)}</option>
+                    {versions.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        {version.resume_name} - {formatDate(version.created_at)}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-black text-slate-500 uppercase mb-2">Newer version</label>
-                  <select value={targetId} onChange={e => setTargetId(e.target.value)} className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm">
+                  <label className="block text-xs font-semibold text-[#525560] uppercase mb-2">Newer version</label>
+                  <select
+                    value={targetId}
+                    onChange={(e) => setTargetId(e.target.value)}
+                    className="w-full bg-[#FBF6EF]/60 border border-[#101114]/12 rounded-xl px-3 py-2.5 text-sm text-[#101114]"
+                  >
                     <option value="">Select version</option>
-                    {versions.map(version => (
-                      <option key={version.id} value={version.id}>{version.resume_name} - {formatDate(version.created_at)}</option>
+                    {versions.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        {version.resume_name} - {formatDate(version.created_at)}
+                      </option>
                     ))}
                   </select>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={compareVersions}
                 disabled={loading || versions.length < 2}
-                className="mt-5 bg-blue-600 hover:bg-blue-700 text-white font-black px-5 py-3 rounded-xl disabled:opacity-50"
+                className="mt-5 bg-[#101114] hover:bg-[#3569F6] text-white font-semibold text-sm px-6 py-3 rounded-full disabled:opacity-50 transition-colors cursor-pointer"
               >
                 Compare Selected Versions
               </button>
@@ -203,27 +260,38 @@ export default function ResumeHistoryPage() {
 
             {comparison && (
               <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
-                <div className="bg-white border border-slate-200 rounded-3xl shadow-xl p-6">
+                <div className="bg-white border border-[#101114]/10 rounded-3xl shadow-sm p-6">
                   <div className="grid md:grid-cols-3 gap-4 items-center">
                     <div>
-                      <p className="text-xs font-black text-slate-500 uppercase">Older Score</p>
-                      <p className="text-4xl font-black text-slate-900">{Math.round(comparison.base_version.ats_score || 0)}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs font-black text-slate-500 uppercase">Difference</p>
-                      <p className={`text-4xl font-black ${comparison.score_delta >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                        {comparison.score_delta > 0 ? '+' : ''}{comparison.score_delta}
+                      <p className="text-xs font-semibold text-[#525560] uppercase">Older Score</p>
+                      <p className="font-display text-4xl font-extrabold text-[#101114]">
+                        {Math.round(comparison.base_version.ats_score || 0)}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs font-black text-slate-500 uppercase">Newer Score</p>
-                      <p className="text-4xl font-black text-slate-900">{Math.round(comparison.target_version.ats_score || 0)}</p>
+                      <p className="text-xs font-semibold text-[#525560] uppercase">Difference</p>
+                      <p
+                        className={`font-display text-4xl font-extrabold ${
+                          comparison.score_delta >= 0 ? 'text-[#1E7348]' : 'text-red-600'
+                        }`}
+                      >
+                        {comparison.score_delta > 0 ? '+' : ''}
+                        {comparison.score_delta}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold text-[#525560] uppercase">Newer Score</p>
+                      <p className="font-display text-4xl font-extrabold text-[#101114]">
+                        {Math.round(comparison.target_version.ats_score || 0)}
+                      </p>
                     </div>
                   </div>
-                  <p className="mt-5 text-sm text-slate-700 bg-slate-50 rounded-2xl p-4">{comparison.summary}</p>
+                  <p className="mt-5 text-sm text-[#525560] bg-[#F5F3EF] rounded-2xl p-4">
+                    {comparison.summary}
+                  </p>
                 </div>
 
-                <div className="grid md:grid-cols-2 gap-5 bg-white border border-slate-200 rounded-3xl shadow-xl p-6">
+                <div className="grid md:grid-cols-2 gap-5 bg-white border border-[#101114]/10 rounded-3xl shadow-sm p-6">
                   <SkillList title="Added Skills" items={comparison.added_skills} tone="good" />
                   <SkillList title="Removed Skills" items={comparison.removed_skills} tone="bad" />
                 </div>

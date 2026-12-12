@@ -247,25 +247,28 @@ export default function CVPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#FBF6EF] text-[#101114]">
 
       {/* ── Hero ── */}
-      <div className="bg-gradient-to-r from-indigo-700 to-purple-800 py-20 px-6 text-white text-center relative overflow-hidden">
+      <div
+        className="py-20 px-6 text-center border-b border-[#101114]/8 relative overflow-hidden"
+        style={{ background: 'linear-gradient(180deg, #EDE5F5 0%, #E7EDFF 58%, #FBF6EF 100%)' }}
+      >
         <div className="relative max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 bg-white/10 border border-white/20 rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-wider mb-6">
+          <div className="inline-flex items-center gap-2 bg-white/80 border border-[#101114]/10 rounded-full px-4 py-1.5 text-xs font-semibold text-[#6D28D9] mb-6">
             <FiFileText size={12} /> CV Builder &amp; Guide
           </div>
-          <h1 className="text-4xl md:text-5xl font-black leading-tight mb-4">
+          <h1 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-[#101114] leading-tight mb-4">
             Create a Professional CV<br />
-            <span className="text-amber-400">That Opens Doors</span>
+            <span className="text-[#3569F6]">That Opens Doors</span>
           </h1>
-          <p className="text-indigo-100 text-lg max-w-xl mx-auto mb-8">
+          <p className="text-[#525560] text-lg max-w-xl mx-auto mb-8">
             Build a complete Curriculum Vitae for academic, research, or international job applications. Our guided tool ensures every section is perfectly structured.
           </p>
           <motion.button
-            whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.97 }}
+            whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.98 }}
             onClick={() => navigate('/analyze')}
-            className="px-10 py-4 bg-amber-400 hover:bg-amber-500 text-slate-900 font-extrabold text-sm uppercase rounded-full shadow-xl"
+            className="px-9 py-4 bg-[#101114] hover:bg-[#3569F6] text-white font-semibold text-sm rounded-full shadow-lg transition-colors cursor-pointer"
           >
             Build My CV Now <FiArrowRight className="inline ml-2" size={16} />
           </motion.button>

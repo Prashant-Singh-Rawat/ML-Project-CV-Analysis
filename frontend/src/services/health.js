@@ -24,14 +24,14 @@ const healthClient = axios.create({
       window.location.hostname === '127.0.0.1')
       ? 'http://localhost:8000'
       : 'https://ml-project-cv-analysis.onrender.com'),
-  timeout: 15000, // 15 s per health check attempt
+  timeout: 8000, // 8s per health check attempt so sleeping backends switch promptly to 'waking'
 });
 
 /**
  * Polling configuration constants.
  * Adjust here to change the overall warm-up behaviour.
  */
-const HEALTH_RETRY_INTERVAL_MS = 5000; // Wait 5s between retries
+const HEALTH_RETRY_INTERVAL_MS = 4000; // Wait 4s between retries
 const MAX_WARMUP_MS = 180000; // Give up after 3 minutes total
 const MAX_RETRY_INTERVAL_MS = 10000; // Cap backoff at 10s
 

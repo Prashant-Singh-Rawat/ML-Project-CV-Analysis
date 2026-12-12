@@ -1,101 +1,101 @@
 /**
  * errorClassifier.js — Stage-aware error message classification
  *
- * Maps different error types (network, HTTP status, custom codes)
- * to user-friendly messages. Never exposes stack traces, API keys,
- * internal infrastructure details, or raw error objects to the user.
- *
- * Error categories:
- *   A. Backend sleeping / warming up  → shown before analysis starts
- *   B. Warm-up timeout               → backend never became available
- *   C. User cancelled                → explicit AbortController.abort()
- *   D. Network failure               → no internet / DNS failure
- *   E. CORS failure                  → detected by no response + network error
- *   F. Request timeout               → axios ECONNABORTED during /analyze
- *   G. 400 Bad Request               → invalid file, empty PDF
- *   H. 401 / 403                     → authentication error
- *   I. 404 Not Found                 → wrong endpoint
- *   J. 408 Timeout                   → server-side PDF parsing timeout
- *   K. 5xx Server Error              → backend crash
+ * Clearly distinguishes cold-start delays, network/CORS failures, request timeouts,
+ * authentication errors (401/403/409/423), and server validation errors (400/413/408/5xx).
  */
 
-/**
- * Classify an axios/fetch error into a user-friendly message string.
- *
- * @param {Error} err - The error from the axios call or analyzeResume service.
- * @returns {string} A user-friendly error message.
- */
 export function classifyError(err) {
-  // C. User cancelled via AbortController
-  if (err.name === 'AbortError' || err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
-    return 'Analysis cancelled.';
+  if (!err) {
+    return 'An unexpected error occurred. Please try again.';
   }
 
-  // B. Warm-up timeout — backend never became available
+  // User or component unmount cancellation
+  if (err.name === 'AbortError' || err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
+    return 'Request cancelled.';
+  }
+
+  // Cold-start warm-up timeout (backend did not wake within window)
   if (err.code === 'WARMUP_TIMEOUT') {
     return (
-      "TonyCV's AI server couldn't be reached after 3 minutes. " +
-      'This can happen if the free hosting tier is under high load. ' +
-      'Your CV is still ready to upload — please try again in a moment.'
+      "TonyCV's AI server couldn't be reached after waiting for warm-up. " +
+      'If the server is cold-starting on free hosting, please wait a few seconds and retry.'
     );
   }
 
-  // F. Request timeout during actual /analyze call (ECONNABORTED)
-  if (err.code === 'ECONNABORTED' || err.message?.includes('timeout')) {
+  const reqUrl = String(err.config?.url || '');
+  const isAuthReq = reqUrl.includes('/auth/');
+
+  // Request timeout during active HTTP request
+  if (err.code === 'ECONNABORTED' || err.message?.toLowerCase().includes('timeout')) {
+    if (isAuthReq) {
+      return 'Authentication timed out while waiting for the server. Please verify your connection and click Retry.';
+    }
     return (
       'The analysis is taking longer than expected. ' +
-      'Your CV is still selected — click Analyze to retry without re-uploading.'
+      'Your file is still selected — click Retry without re-uploading.'
     );
   }
 
-  // D. No response at all — network failure or CORS (both result in no err.response)
+  // No response at all — offline, server crashed, DNS error, or CORS block
   if (!err.response) {
-    // Hint for developers in console
     if (import.meta.env.DEV) {
       console.error('[TonyCV] Network/CORS error:', err.message, err);
     }
     return (
-      "Cannot connect to the AI server. " +
-      'Please check your internet connection and try again.'
+      'Cannot reach the TonyCV backend server (network or CORS issue). ' +
+      'Please check your internet connection or verify the backend is running, then try again.'
     );
   }
 
   const status = err.response?.status;
   const detail = err.response?.data?.detail;
 
-  // G. 400 Bad Request — file validation failures
   if (status === 400) {
-    if (detail?.toLowerCase().includes('pdf')) {
-      return 'Invalid file format. Please upload a valid PDF resume (not a DOCX, image, or other file type).';
-    }
     if (detail?.toLowerCase().includes('empty') || detail?.toLowerCase().includes('unreadable')) {
-      return "Your PDF appears to be empty or unreadable. Please upload a PDF with selectable text (not a scanned image).";
+      return 'Your file appears empty or unreadable. Please upload a clear PDF, DOCX, or high-resolution resume image.';
     }
-    return detail || 'Invalid request. Please check your file and try again.';
+    return detail || 'Invalid request. Please check your file or inputs and try again.';
   }
 
-  // J. 408 — server-side PDF parsing timed out
   if (status === 408) {
     return (
-      'Resume parsing timed out. Your PDF may be too large or complex. ' +
-      'Try compressing it or saving as a simpler PDF.'
+      'Resume parsing timed out. Your file may be too large or complex. ' +
+      'Try compressing it or saving as a simpler PDF/DOCX.'
     );
   }
 
-  // H. 401 / 403 — auth issues
   if (status === 401) {
-    return 'Session expired. Please log in again and retry.';
+    if (detail) return detail;
+    return isAuthReq
+      ? 'Invalid email or password. Please try again.'
+      : 'Session expired. Please log in again and retry.';
   }
+
   if (status === 403) {
-    return 'You do not have permission to perform this action. Please log in and try again.';
+    return detail || 'You do not have permission to perform this action.';
   }
 
-  // I. 404 — wrong endpoint (shouldn't happen in production but good to catch)
+  if (status === 409) {
+    return detail || 'An account with this email already exists.';
+  }
+
+  if (status === 413) {
+    return detail || 'Uploaded file exceeds the 10 MB size limit.';
+  }
+
+  if (status === 423) {
+    return detail || 'Your account is temporarily locked due to too many failed attempts. Please wait 15 minutes.';
+  }
+
+  if (status === 429) {
+    return detail || 'Too many requests in a short period. Please wait a moment and try again.';
+  }
+
   if (status === 404) {
-    return 'The analysis service endpoint was not found. Please contact support if this persists.';
+    return 'The requested service endpoint was not found. Please contact support if this persists.';
   }
 
-  // K. 5xx — backend errors
   if (status >= 500) {
     return (
       'The AI server encountered an internal error. ' +
@@ -104,6 +104,5 @@ export function classifyError(err) {
     ).trim();
   }
 
-  // Fallback — use detail from backend if available
-  return detail || err.message || 'Analysis failed. Please try again.';
+  return detail || err.message || 'Request failed. Please try again.';
 }

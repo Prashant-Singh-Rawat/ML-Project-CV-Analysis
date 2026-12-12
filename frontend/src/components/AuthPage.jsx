@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import api from '../services/api';
-import { ensureBackendReady } from '../services/backendReady';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import api, { AUTH_TIMEOUT_MS } from '../services/api';
+import { ensureBackendReady, markBackendUnhealthy } from '../services/backendReady';
 import { classifyError } from '../utils/errorClassifier';
 import { getDeviceFingerprint } from '../utils/deviceFingerprint';
 import {
@@ -53,6 +53,10 @@ const PasswordStrength = ({ password }) => {
   );
 };
 
+const GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+  '132721264540-a2794sbnqvens788p1tqe26asn0q1i9r.apps.googleusercontent.com';
+
 // ── Google Sign-In Button ────────────────────────────────────────────────────
 const GoogleSignInButton = ({ onSuccess, onError, isLoading }) => {
   const handleGoogleClick = () => {
@@ -62,7 +66,7 @@ const GoogleSignInButton = ({ onSuccess, onError, isLoading }) => {
       return;
     }
     window.google.accounts.id.initialize({
-      client_id: '132721264540-a2794sbnqvens788p1tqe26asn0q1i9r.apps.googleusercontent.com',
+      client_id: GOOGLE_CLIENT_ID,
       callback: async (response) => {
         if (!response.credential) {
           onError('Google sign-in was cancelled.');
@@ -143,13 +147,35 @@ const AuthPage = ({ onAuthSuccess }) => {
   const [authStage, setAuthStage] = useState(null);
   const [deviceFingerprint, setDeviceFingerprint] = useState('');
   const [fpLoading, setFpLoading] = useState(true);
+  const abortRef = useRef(null);
+  const redirectTimerRef = useRef(null);
 
-  // Generate device fingerprint on mount
+  // Generate device fingerprint on mount (bounded by 2.5s timeout so browser Audio/WebGL blocks never stall login)
   useEffect(() => {
+    let active = true;
     setFpLoading(true);
-    getDeviceFingerprint()
-      .then(fp => { setDeviceFingerprint(fp); setFpLoading(false); })
-      .catch(() => { setDeviceFingerprint('fallback-' + Date.now()); setFpLoading(false); });
+    Promise.race([
+      getDeviceFingerprint(),
+      new Promise((resolve) => setTimeout(() => resolve('fallback-' + Date.now()), 2500)),
+    ])
+      .then((fp) => {
+        if (active) {
+          setDeviceFingerprint(fp);
+          setFpLoading(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setDeviceFingerprint('fallback-' + Date.now());
+          setFpLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      abortRef.current?.abort();
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
   }, []);
 
   const switchMode = useCallback((newMode) => {
@@ -161,92 +187,123 @@ const AuthPage = ({ onAuthSuccess }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (fpLoading) { setError('Device verification in progress...'); return; }
+    if (isLoading) return;
+    if (fpLoading) {
+      setError('Device verification in progress...');
+      return;
+    }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setError('');
     setIsLoading(true);
     setAuthStage('connecting');
+    let succeeded = false;
 
     try {
-      // Phase 1: Wake backend if sleeping
-      const abortCtrl = new AbortController();
-      const isReady = await ensureBackendReady(setAuthStage, abortCtrl.signal);
+      const isReady = await ensureBackendReady(setAuthStage, controller.signal);
       if (!isReady) {
-        setError('TonyCV server is taking longer than expected. Please try again.');
+        if (!controller.signal.aborted) {
+          setError('TonyCV server is taking longer than expected. Please click Retry.');
+        }
         return;
       }
 
-      // Phase 2: Perform auth
       setAuthStage('signing-in');
+      const fp = deviceFingerprint || 'fallback-' + email;
       if (mode === 'register') {
         if (password !== confirmPassword) {
           setError('Passwords do not match.');
           return;
         }
-        const res = await api.post(`/auth/register`, {
-          email,
-          name,
-          password,
-          device_fingerprint: deviceFingerprint,
-          phone: phone || null,
-          updates_enabled: updatesEnabled
-        });
+        const res = await api.post(
+          `/auth/register`,
+          {
+            email,
+            name,
+            password,
+            device_fingerprint: fp,
+            phone: phone || null,
+            updates_enabled: updatesEnabled,
+          },
+          { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+        );
         localStorage.setItem('tonycv_token', res.data.access_token);
         localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
+        succeeded = true;
         setAuthStage('success');
-        setTimeout(() => onAuthSuccess(res.data.user), 600);
+        redirectTimerRef.current = setTimeout(() => onAuthSuccess(res.data.user), 600);
       } else {
-        const res = await api.post(`/auth/login`, {
-          email, password, device_fingerprint: deviceFingerprint
-        });
+        const res = await api.post(
+          `/auth/login`,
+          { email, password, device_fingerprint: fp },
+          { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+        );
         localStorage.setItem('tonycv_token', res.data.access_token);
         localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
+        succeeded = true;
         setAuthStage('success');
-        setTimeout(() => onAuthSuccess(res.data.user), 600);
+        redirectTimerRef.current = setTimeout(() => onAuthSuccess(res.data.user), 600);
       }
     } catch (err) {
-      // Ignore abort errors (user navigated away)
-      if (err.name === 'AbortError' || err.name === 'CanceledError') return;
-      const msg =
-        err.response?.data?.detail ||
-        classifyError(err);
-      setError(msg);
+      if (err.name === 'AbortError' || err.name === 'CanceledError' || controller.signal.aborted) return;
+      if (!err.response) markBackendUnhealthy();
+      setError(classifyError(err));
     } finally {
       setIsLoading(false);
-      setAuthStage(null);
+      if (!succeeded) setAuthStage(null);
     }
   };
 
   const handleGoogleSuccess = async ({ google_id_token, name: gName, email: gEmail, google_id }) => {
-    if (fpLoading) { setError('Device verification in progress...'); return; }
+    if (isLoading) return;
+    if (fpLoading) {
+      setError('Device verification in progress...');
+      return;
+    }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setError('');
     setIsLoading(true);
     setAuthStage('connecting');
+    let succeeded = false;
     try {
-      // Phase 1: Wake backend if sleeping
-      const abortCtrl = new AbortController();
-      const isReady = await ensureBackendReady(setAuthStage, abortCtrl.signal);
+      const isReady = await ensureBackendReady(setAuthStage, controller.signal);
       if (!isReady) {
-        setError('TonyCV server is taking longer than expected. Please try again.');
+        if (!controller.signal.aborted) {
+          setError('TonyCV server is taking longer than expected. Please try again.');
+        }
         return;
       }
 
-      // Phase 2: Google auth
       setAuthStage('signing-in');
-      const fpToUse = deviceFingerprint || ('fp-' + gEmail);
-      const res = await api.post(`/auth/google`, {
-        google_id_token, name: gName, email: gEmail, google_id,
-        device_fingerprint: fpToUse
-      });
+      const fpToUse = deviceFingerprint || 'fp-' + gEmail;
+      const res = await api.post(
+        `/auth/google`,
+        {
+          google_id_token,
+          name: gName,
+          email: gEmail,
+          google_id,
+          device_fingerprint: fpToUse,
+        },
+        { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+      );
       localStorage.setItem('tonycv_token', res.data.access_token);
       localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
+      succeeded = true;
       setAuthStage('success');
-      setTimeout(() => onAuthSuccess(res.data.user), 600);
+      redirectTimerRef.current = setTimeout(() => onAuthSuccess(res.data.user), 600);
     } catch (err) {
-      if (err.name === 'AbortError' || err.name === 'CanceledError') return;
-      setError(err.response?.data?.detail || 'Google sign-in failed. Please try again.');
+      if (err.name === 'AbortError' || err.name === 'CanceledError' || controller.signal.aborted) return;
+      if (!err.response) markBackendUnhealthy();
+      setError(classifyError(err));
     } finally {
       setIsLoading(false);
-      setAuthStage(null);
+      if (!succeeded) setAuthStage(null);
     }
   };
 

@@ -86,34 +86,31 @@ export default function CareerBlogPage() {
   const rest = filtered.filter(a => !a.featured || activeCategory !== 'All' || searchTerm);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-[#FBF6EF] text-[#101114]">
       {/* Hero */}
-      <div className="bg-gradient-to-r from-slate-900 to-slate-800 py-20 px-6 text-white text-center relative overflow-hidden">
-        <div className="absolute inset-0 opacity-10">
-          {BACKGROUND_DOTS.map((style, i) => (
-            <div key={i} className="absolute w-1 h-1 bg-white rounded-full"
-              style={style} />
-          ))}
-        </div>
+      <div
+        className="py-20 px-6 text-center border-b border-[#101114]/8 relative overflow-hidden"
+        style={{ background: 'linear-gradient(180deg, #F8DCC7 0%, #FAF3D3 52%, #FBF6EF 100%)' }}
+      >
         <div className="relative max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 bg-white/10 border border-white/20 rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-wider mb-6">
+          <div className="inline-flex items-center gap-2 bg-white/80 border border-[#101114]/10 rounded-full px-4 py-1.5 text-xs font-semibold text-[#C2561A] mb-6">
             <FiTrendingUp size={12} /> Career Blog
           </div>
-          <h1 className="text-4xl md:text-5xl font-black leading-tight mb-4">
-            Career Insights &amp;<br /><span className="text-amber-400">Expert Advice</span>
+          <h1 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-[#101114] leading-tight mb-4">
+            Career Insights &amp;<br /><span className="text-[#3569F6]">Expert Advice</span>
           </h1>
-          <p className="text-slate-300 text-lg max-w-xl mx-auto mb-8">
+          <p className="text-[#525560] text-lg max-w-xl mx-auto mb-8">
             Data-driven career advice, resume tips, and job search strategies from industry experts and AI analysis.
           </p>
           {/* Search */}
           <div className="relative max-w-md mx-auto">
-            <FiSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+            <FiSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-[#787B87]" size={18} />
             <input
               type="text"
               placeholder="Search articles..."
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              className="w-full bg-white/10 border border-white/20 rounded-full pl-12 pr-6 py-3 text-white placeholder-slate-400 focus:outline-none focus:border-white/50 text-sm"
+              className="w-full bg-white border border-[#101114]/12 rounded-full pl-12 pr-6 py-3 text-[#101114] placeholder-[#787B87] focus:outline-none focus:border-[#3569F6] text-sm shadow-xs"
             />
           </div>
         </div>

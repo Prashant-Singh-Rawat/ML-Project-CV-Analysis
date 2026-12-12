@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import api from '../services/api';
 import { ensureBackendReady } from '../services/backendReady';
 import { classifyError } from '../utils/errorClassifier';
+import EditorialPageHeader from '../components/layout/EditorialPageHeader';
 
 const SECTIONS = ['Summary', 'Experience', 'Projects', 'Skills', 'Achievements'];
 
@@ -35,39 +36,38 @@ export default function ResumeRewriteAssistant() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 pt-8 pb-16 px-4">
+    <div className="min-h-screen bg-[#FBF6EF] pt-10 pb-20 px-4 sm:px-6">
       <div className="max-w-4xl mx-auto">
-        {/* Header */}
-        <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} className="text-center mb-10">
-          <span className="inline-block bg-blue-500/20 text-blue-300 text-xs font-bold uppercase tracking-widest px-4 py-1.5 rounded-full mb-4 border border-blue-500/30">
-            ✨ AI-Powered
-          </span>
-          <h1 className="text-4xl font-black text-white mb-3">Resume Rewrite Assistant</h1>
-          <p className="text-slate-400 text-lg max-w-2xl mx-auto">
-            Transform generic resume content into ATS-optimized, high-impact professional language instantly.
-          </p>
-        </motion.div>
+        <EditorialPageHeader
+          badge="AI Writing Assistant"
+          badgeBg="#E7EDFF"
+          badgeColor="#3569F6"
+          title="Resume Rewrite Assistant"
+          subtitle="Transform generic resume content into ATS-optimized, high-impact professional language instantly."
+        />
 
-        {/* Section selector */}
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { delay: 0.1 } }} className="flex flex-wrap gap-2 justify-center mb-8">
+        <div className="flex flex-wrap gap-2 justify-center mb-8">
           {SECTIONS.map(s => (
             <button
               key={s}
               onClick={() => setSection(s)}
-              className={`px-5 py-2 rounded-full text-sm font-bold transition-all ${
+              className={`px-5 py-2 rounded-full text-sm font-semibold transition-all cursor-pointer ${
                 section === s
-                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-500/30'
-                  : 'bg-white/10 text-slate-300 hover:bg-white/20 border border-white/10'
+                  ? 'bg-[#101114] text-white shadow-sm'
+                  : 'bg-white text-[#525560] hover:text-[#101114] border border-[#101114]/10'
               }`}
             >
               {s}
             </button>
           ))}
-        </motion.div>
+        </div>
 
-        {/* Input card */}
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0, transition: { delay: 0.15 } }} className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-6 mb-6">
-          <label className="block text-sm font-semibold text-slate-300 mb-3">
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0, transition: { delay: 0.1 } }}
+          className="bg-white border border-[#101114]/10 rounded-3xl p-6 sm:p-8 shadow-[0_14px_40px_rgba(16,17,20,0.04)] mb-6"
+        >
+          <label className="block text-sm font-semibold text-[#101114] mb-3">
             Your Current {section} Content
           </label>
           <textarea
@@ -75,52 +75,58 @@ export default function ResumeRewriteAssistant() {
             value={content}
             onChange={e => setContent(e.target.value)}
             placeholder={`Paste your ${section.toLowerCase()} content here...`}
-            className="w-full bg-white/5 border border-white/10 rounded-2xl px-5 py-4 text-white placeholder-slate-500 text-sm resize-none focus:outline-none focus:border-blue-500/60 focus:bg-white/10 transition-all"
+            className="w-full bg-[#FBF6EF]/60 border border-[#101114]/12 rounded-2xl px-5 py-4 text-[#101114] placeholder-[#787B87] text-sm resize-none focus:outline-none focus:border-[#3569F6] focus:bg-white transition-all"
           />
-          {error && <p className="text-red-400 text-xs mt-2 font-semibold">{error}</p>}
-          <div className="flex justify-end mt-4">
+          {error && <p className="text-red-600 text-xs mt-2 font-semibold">{error}</p>}
+          <div className="flex justify-end mt-5">
             <button
               onClick={handleRewrite}
               disabled={loading}
-              className="flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-black px-8 py-3 rounded-2xl shadow-lg shadow-blue-500/30 transition-all disabled:opacity-50"
+              className="flex items-center gap-2 bg-[#101114] hover:bg-[#3569F6] text-white font-semibold px-8 py-3.5 rounded-full shadow-[0_10px_24px_rgba(16,17,20,0.16)] transition-all disabled:opacity-50 cursor-pointer"
             >
               {loading ? (
                 <><span className="animate-spin inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full" /> Rewriting...</>
-              ) : '✨ Rewrite with AI'}
+              ) : 'Rewrite with AI'}
             </button>
           </div>
         </motion.div>
 
-        {/* Results */}
         <AnimatePresence>
           {result && (
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="space-y-4">
-              {/* Suggestions */}
-              <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-6">
-                <h3 className="text-white font-black text-lg mb-4 flex items-center gap-2">
-                  <span className="w-7 h-7 bg-green-500/20 rounded-lg flex items-center justify-center text-green-400">✓</span>
+              <div className="bg-white border border-[#101114]/10 rounded-3xl p-6 sm:p-8 shadow-sm">
+                <h3 className="font-display text-[#101114] font-bold text-lg mb-4 flex items-center gap-2">
+                  <span className="w-7 h-7 bg-[#E3EDDF] rounded-lg flex items-center justify-center text-[#1E7348] text-sm">✓</span>
                   AI-Enhanced Suggestions
                 </h3>
                 <div className="space-y-3">
                   {result.suggestions.map((s, i) => (
-                    <div key={i} className={`relative rounded-2xl p-4 border transition-all cursor-pointer ${applied === i ? 'border-green-500/60 bg-green-500/10' : 'border-white/10 bg-white/5 hover:border-blue-500/40 hover:bg-blue-500/5'}`}
-                      onClick={() => setApplied(i)}>
-                      <p className="text-slate-200 text-sm leading-relaxed">{s}</p>
+                    <div
+                      key={i}
+                      className={`relative rounded-2xl p-4 border transition-all cursor-pointer ${
+                        applied === i
+                          ? 'border-[#1E7348]/50 bg-[#E3EDDF]/40'
+                          : 'border-[#101114]/10 bg-[#FBF6EF]/50 hover:border-[#3569F6]/40 hover:bg-white'
+                      }`}
+                      onClick={() => setApplied(i)}
+                    >
+                      <p className="text-[#101114] text-sm leading-relaxed pr-16">{s}</p>
                       {applied === i && (
-                        <span className="absolute top-3 right-3 text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded-full font-bold border border-green-500/30">Applied ✓</span>
+                        <span className="absolute top-3 right-3 text-xs bg-[#E3EDDF] text-[#1E7348] px-2.5 py-0.5 rounded-full font-bold">
+                          Selected ✓
+                        </span>
                       )}
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Tips */}
-              <div className="bg-amber-500/5 border border-amber-500/20 rounded-3xl p-6">
-                <h3 className="text-amber-300 font-black text-base mb-3 flex items-center gap-2">💡 Pro Tips for {section}</h3>
+              <div className="bg-[#FAF3D3]/60 border border-[#D49A1A]/25 rounded-3xl p-6 sm:p-8">
+                <h3 className="font-display text-[#101114] font-bold text-base mb-3">Pro Tips for {section}</h3>
                 <ul className="space-y-2">
                   {result.tips.map((tip, i) => (
-                    <li key={i} className="text-amber-100/80 text-sm flex items-start gap-2">
-                      <span className="text-amber-400 mt-0.5">→</span> {tip}
+                    <li key={i} className="text-[#525560] text-sm flex items-start gap-2">
+                      <span className="text-[#9A6E04] mt-0.5 font-bold">→</span> {tip}
                     </li>
                   ))}
                 </ul>

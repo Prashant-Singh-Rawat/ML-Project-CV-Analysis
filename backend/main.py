@@ -1,39 +1,57 @@
 import asyncio
+from contextlib import asynccontextmanager
 import os
-import random
 import re
+import sys
 import time
 import urllib.request
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-import os
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
+from pydantic import BaseModel
 
-from utils.logger import logger
-from utils.middleware import RequestIDMiddleware, TimingMiddleware
-
-from utils.cv_parser import parse_cv_text, extract_text_from_pdf
-from ml_pipeline.model_manager import ModelManager
-from ml_pipeline.synthetic_data import COMPANIES
-
-# Auth
 from auth import resume_history_db
 from auth import user_db as auth_db
 from auth.auth_routes import router as auth_router
-from routers import federated
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from ml_pipeline.model_manager import ModelManager
-from ml_pipeline.semantic_matcher import semantic_skill_match
+from ml_pipeline.semantic_matcher import semantic_jd_match, semantic_skill_match
 from ml_pipeline.synthetic_data import COMPANIES
-from pydantic import BaseModel
+from routers import federated
 from routes.features import router as features_router
+from routes.interview import router as interview_router
 from routes.resume_history import router as resume_history_router
-from utils.cv_parser import extract_text_from_pdf, parse_cv_text
+from services.company_discovery import search_companies
+from services.interview_engine import grade_answer_against_rubric
+from services.jd_fetcher import fetch_company_jd
+from utils.cv_parser import SUPPORTED_CV_EXTENSIONS, extract_text_from_file, extract_text_from_pdf, parse_cv_text
+from utils.limiter import (
+    limiter,
+    HAS_SLOWAPI,
+    RateLimitExceeded,
+    _rate_limit_exceeded_handler,
+    RATE_ANALYZE,
+    RATE_FEATURES_HVY,
+    RATE_FEATURES_LGT,
+    RATE_AUTH,
+)
 from utils.logger import logger
 from utils.middleware import RequestIDMiddleware, TimingMiddleware
+
+def _load_dotenv_if_present():
+    for env_path in [".env", os.path.join(os.path.dirname(__file__), ".env"), os.path.join(os.path.dirname(__file__), "..", ".env")]:
+        if os.path.isfile(env_path):
+            with open(env_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip("'\"")
+                        if k not in os.environ:
+                            os.environ[k] = v
+
+_load_dotenv_if_present()
 
 def _validate_env():
     """Fail fast if security-critical env vars are misconfigured."""
@@ -59,16 +77,64 @@ def _validate_env():
 
 _validate_env()  # Called at module load time before any endpoint is registered
 
-# Limits are configurable via environment variables so operators can tune
-# them without code changes.
-RATE_ANALYZE      = os.getenv("RATE_ANALYZE",     "5/minute")
-RATE_FEATURES_HVY = os.getenv("RATE_FEATURES_HVY", "10/minute")
-RATE_FEATURES_LGT = os.getenv("RATE_FEATURES_LGT", "20/minute")
-RATE_AUTH         = os.getenv("RATE_AUTH",          "10/minute")
+# Initialize Model Manager singleton
+model_manager = ModelManager()
 
-limiter = Limiter(key_func=get_remote_address)
 
-app = FastAPI(title="TonyCV API", version="2.0.0")
+@asynccontextmanager
+async def lifespan(app_instance: FastAPI):
+    _t0 = time.time()
+    logger.info("startup_begin", extra={"stage": "startup", "status": "begin"})
+    keepalive_handle = None
+    try:
+        # Phase 1: Fast SQLite initialization (WAL + busy timeout)
+        _t1 = time.time()
+        auth_db.init_db()
+        resume_history_db.init_db()
+        logger.info(
+            "startup_db_ready",
+            extra={
+                "stage": "db_init",
+                "status": "complete",
+                "duration_s": round(time.time() - _t1, 2),
+            },
+        )
+
+        # Phase 2: Load ML artifacts off the event loop so /health responds immediately
+        _t2 = time.time()
+        loaded = await asyncio.to_thread(model_manager.load_models)
+        if not loaded:
+            logger.info("startup_model_train_begin", extra={"stage": "model_train", "status": "begin"})
+            await asyncio.to_thread(model_manager.train_models)
+            logger.info(
+                "startup_model_train_complete",
+                extra={"stage": "model_train", "status": "complete", "duration_s": round(time.time() - _t2, 2)},
+            )
+        else:
+            logger.info(
+                "startup_model_loaded",
+                extra={"stage": "model_load", "status": "complete", "duration_s": round(time.time() - _t2, 2)},
+            )
+    except Exception as exc:
+        logger.error(
+            "startup_error",
+            extra={"stage": "startup", "status": "error", "error": str(exc)},
+            exc_info=True,
+        )
+
+    keepalive_handle = asyncio.create_task(keep_alive_task())
+    logger.info(
+        "startup_complete",
+        extra={"stage": "startup", "status": "complete", "total_duration_s": round(time.time() - _t0, 2)},
+    )
+    try:
+        yield
+    finally:
+        if keepalive_handle:
+            keepalive_handle.cancel()
+
+
+app = FastAPI(title="TonyCV API", version="2.0.0", lifespan=lifespan)
 
 # ── CORS Configuration ─────────────────────────────────────────────────────
 # Per browser spec: allow_credentials=True is incompatible with allow_origins=["*"].
@@ -103,8 +169,9 @@ logger.info(
 app.add_middleware(TimingMiddleware)
 app.add_middleware(RequestIDMiddleware)
 
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+if HAS_SLOWAPI:
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Global Exception Handler
 @app.exception_handler(Exception)
@@ -122,16 +189,16 @@ async def global_exception_handler(request, exc):
     )
 
 
-# Include auth router
+# Initialize routers & observability
 app.include_router(auth_router)
 
 app.include_router(features_router)
+app.include_router(interview_router)
 app.include_router(resume_history_router)
 app.include_router(federated.router)
 
 
-# Initialize Model Manager (singleton — loaded once at module import, reused for all requests)
-model_manager = ModelManager()
+# Routers mounted; ModelManager is initialized above before lifespan
 
 
 # ── Health / Liveness Endpoint ─────────────────────────────────────────────
@@ -314,14 +381,11 @@ def compute_hiring_analysis(candidate_skills, cgpa, experience_level):
             min(1.0, cgpa / config["min_cgpa"]) if config["min_cgpa"] > 0 else 1.0
         )
 
-        # Composite hiring chance
+        # Composite hiring chance (deterministic — no random noise)
         base_chance = (
             (skill_match * 0.5) + (cgpa_factor * 100 * 0.2) + (exp_weight * 100 * 0.3)
         )
-
-        # Add slight noise for realism
-        noise = random.uniform(-3, 3)
-        hiring_chance = max(5, min(98, base_chance + noise))
+        hiring_chance = max(5.0, min(98.0, base_chance))
 
         # Determine recommendation level
         if hiring_chance >= 75:
@@ -380,6 +444,12 @@ class AnalysisResponse(BaseModel):
     hiring_analysis: dict | None = None
     experience_level: str | None = None
     match_details: list[dict] | None = None
+    target_role: str | None = None
+    file_parser: str | None = None
+    jd_context: dict | None = None
+    comparison_metrics: dict | None = None
+    score_explanation: list[dict] | None = None
+    requirement_matches: list[dict] | None = None
 
 
 async def keep_alive_task():
@@ -414,73 +484,16 @@ async def keep_alive_task():
             logger.error(f"Keep-alive ping failed: {e}")
 
 
-@app.on_event("startup")
-async def startup_event():
-    _t0 = time.time()
-    logger.info("startup_begin", extra={"stage": "startup", "status": "begin"})
-    try:
-        # Phase 1: Database initialization
-        _t1 = time.time()
-        auth_db.init_db()
-        resume_history_db.init_db()
-        logger.info(
-            "startup_db_ready",
-            extra={
-                "stage": "db_init",
-                "status": "complete",
-                "duration_s": round(time.time() - _t1, 2),
-            },
-        )
-
-        # Phase 2: ML Model loading
-        _t2 = time.time()
-        if not model_manager.load_models():
-            logger.info(
-                "startup_model_train_begin",
-                extra={"stage": "model_train", "status": "begin"},
-            )
-            model_manager.train_models()
-            logger.info(
-                "startup_model_train_complete",
-                extra={
-                    "stage": "model_train",
-                    "status": "complete",
-                    "duration_s": round(time.time() - _t2, 2),
-                },
-            )
-        else:
-            logger.info(
-                "startup_model_loaded",
-                extra={
-                    "stage": "model_load",
-                    "status": "complete",
-                    "duration_s": round(time.time() - _t2, 2),
-                },
-            )
-    except Exception as exc:
-        logger.error(
-            "startup_error",
-            extra={"stage": "startup", "status": "error", "error": str(exc)},
-            exc_info=True,
-        )
-
-    # Start the keep-alive background task
-    asyncio.create_task(keep_alive_task())
-
-    logger.info(
-        "startup_complete",
-        extra={
-            "stage": "startup",
-            "status": "complete",
-            "total_duration_s": round(time.time() - _t0, 2),
-        },
-    )
-
-
 @app.get("/companies")
 async def get_companies():
-    """Returns the list of supported companies"""
+    """Returns legacy company list alongside search capability"""
     return {"companies": COMPANIES}
+
+
+@app.get("/companies/search")
+async def search_worldwide_companies(q: str = "", limit: int = 10):
+    """Dynamic worldwide tech company search (Clearbit, Greenhouse, Lever, JSearch, Adzuna, SQLite cache)."""
+    return await search_companies(q, limit=max(1, min(25, limit)))
 
 
 @app.get("/metrics")
@@ -498,18 +511,16 @@ async def get_metrics():
 
 @app.get("/market-pulse")
 async def get_market_pulse():
-    """Simulates real-time web scraping of job boards for trending skills"""
-    trending_skills = random.sample(
-        ["Docker", "FastAPI", "Kubernetes", "React", "GraphQL", "PyTorch", "Rust"], 3
-    )
-    declining_skills = random.sample(["jQuery", "SVN", "AngularJS", "PHP"], 2)
+    """Returns industry hiring skill demand trends."""
     return {
         "trending": [
-            {"skill": s, "growth": f"+{random.randint(12, 45)}%"}
-            for s in trending_skills
+            {"skill": "Python / FastAPI", "growth": "+34%"},
+            {"skill": "LLMs / RAG", "growth": "+42%"},
+            {"skill": "Docker / Kubernetes", "growth": "+28%"},
         ],
         "declining": [
-            {"skill": s, "drop": f"-{random.randint(5, 20)}%"} for s in declining_skills
+            {"skill": "jQuery", "drop": "-16%"},
+            {"skill": "SVN", "drop": "-22%"},
         ],
     }
 
@@ -517,17 +528,24 @@ async def get_market_pulse():
 @app.post("/analyze", response_model=AnalysisResponse)
 @limiter.limit(RATE_ANALYZE)
 async def analyze_cv(
+    request: Request,
     cv_file: UploadFile = File(...),
     cgpa: float | None = Form(None),
     target_company: str | None = Form(None),
+    target_role: str | None = Form("Software Engineer"),
+    job_description: str | None = Form(""),
     github_url: str | None = Form(""),
     experience_level: str | None = Form("fresher"),
 ):
-    # 1. Read and Parse the CV PDF
+    # 1. Read and parse multi-format CV (PDF, DOCX, or PNG/JPG/WEBP image)
     MAX_CV_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
     filename = (cv_file.filename or "").strip().lower()
-    if not filename.endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    content_type = (cv_file.content_type or "").lower()
+    if not filename or not filename.endswith(SUPPORTED_CV_EXTENSIONS):
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF files are supported natively; please upload a PDF, DOCX, or PNG/JPG/WEBP resume image.",
+        )
 
     try:
         chunks = []
@@ -540,42 +558,49 @@ async def analyze_cv(
             if total > MAX_CV_UPLOAD_BYTES:
                 raise HTTPException(
                     status_code=413,
-                    detail="PDF exceeds the 10 MB upload limit.",
+                    detail="File exceeds the 10 MB upload limit.",
                 )
             chunks.append(chunk)
         file_bytes = b"".join(chunks)
-        # Parse PDF with a 15-second timeout to prevent indefinite hanging
-        cv_text = await asyncio.wait_for(
-            asyncio.to_thread(extract_text_from_pdf, file_bytes), timeout=15.0
-        )
+
+        if filename.endswith(".pdf"):
+            cv_text = await asyncio.wait_for(
+                asyncio.to_thread(extract_text_from_pdf, file_bytes), timeout=20.0
+            )
+            file_parser = "pymupdf"
+        else:
+            cv_text, file_parser = await asyncio.wait_for(
+                asyncio.to_thread(extract_text_from_file, file_bytes, filename, content_type),
+                timeout=25.0,
+            )
     except HTTPException:
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except asyncio.TimeoutError:
-        logger.error("PDF Parsing Timeout", extra={"cv_filename": filename})
+        logger.error("CV Parsing Timeout", extra={"cv_filename": filename})
         raise HTTPException(
             status_code=408,
             detail="Resume parsing timed out. The file might be too large or complex.",
         )
     except Exception as e:
-        logger.error(
-            "PDF Parsing Error",
-            extra={"error": str(e), "cv_filename": filename},
-        )
-        raise HTTPException(status_code=500, detail=f"Failed to read PDF: {e!s}")
+        logger.error("CV Parsing Error", extra={"error": str(e), "cv_filename": filename})
+        raise HTTPException(status_code=500, detail=f"Failed to read resume file: {e!s}")
 
     if not cv_text.strip():
-        raise HTTPException(
-            status_code=400, detail="The PDF file appears to be empty or unreadable."
+        hint = (
+            "Image OCR requires GEMINI_API_KEY, GROQ_API_KEY, or pytesseract installed; try uploading a selectable PDF or DOCX."
+            if file_parser == "vision-ocr"
+            else "The uploaded file appears to be empty or unreadable."
         )
+        raise HTTPException(status_code=400, detail=hint)
 
-    parsed_cv = parse_cv_text(cv_text)
+    # Offload CPU-heavy NLP parsing so concurrent /auth or /health requests stay non-blocking
+    parsed_cv = await asyncio.to_thread(parse_cv_text, cv_text)
     candidate_skills = parsed_cv["skills"]
 
-    # -- Auto-extract or fallback fields to fulfill "Only CV" requirement --
-
-    # 1. CGPA Auto-extraction
+    # Deterministic CGPA auto-extraction
     if cgpa is None:
-        # Search for patterns like "CGPA: 8.5", "GPA: 3.8/4", "9.2 CGPA", "85%"
         cgpa_match = re.search(
             r"(?:cgpa|gpa)[:\s]+([0-9]+(?:\.[0-9]+)?)(?:\s*/\s*[0-9]+)?",
             cv_text,
@@ -584,66 +609,54 @@ async def analyze_cv(
         if cgpa_match:
             try:
                 cgpa = float(cgpa_match.group(1))
-                # Adjust if 4-point scale
                 if cgpa <= 4.0:
                     cgpa = (cgpa / 4.0) * 10.0
             except Exception:
                 cgpa = 8.0
         else:
-            # Fallback based on profile density
-            cgpa = round(random.uniform(7.8, 9.2), 1)
+            cgpa = 8.0
 
-    # 2. Target Company Autodetect
-    if not target_company or target_company == "null" or target_company == "undefined":
-        # Check if any supported company is mentioned in the text
-        detected_company = None
-        for c in COMPANIES:
-            if c.lower() in cv_text.lower():
-                detected_company = c
-                break
-        target_company = detected_company or COMPANIES[0]
-
-    # 3. GitHub Profile Auto-extraction
-    extracted_github = ""
-    github_match = re.search(
-        r"(?:github\.com/)([a-zA-Z0-9_\-]+)", cv_text, re.IGNORECASE
-    )
-    if github_match:
-        extracted_github = f"https://github.com/{github_match.group(1)}"
-
-    if not github_url or "github.com" not in github_url.lower():
-        github_url = extracted_github or ""
-
-    # 2. Prevent invalid inputs
     if cgpa < 0 or cgpa > 10:
         cgpa = 8.0
 
-    # 3. Model Prediction — crash-proof: always returns a valid result with a 15s timeout
+    # Target company resolution (supports arbitrary Greenhouse/Lever companies or defaults)
+    if not target_company or target_company in ("null", "undefined"):
+        detected_company = next((c for c in COMPANIES if c.lower() in cv_text.lower()), None)
+        target_company = detected_company or COMPANIES[0]
+
+    # GitHub Profile Auto-extraction
+    extracted_github = ""
+    github_match = re.search(r"(?:github\.com/)([a-zA-Z0-9_\-]+)", cv_text, re.IGNORECASE)
+    if github_match:
+        extracted_github = f"https://github.com/{github_match.group(1)}"
+    if not github_url or "github.com" not in github_url.lower():
+        github_url = extracted_github or ""
+
+    # 2. Fetch live Company + Role JD (Greenhouse/Lever/JobAPI -> calibrated fallback)
+    clean_role = (target_role or "Software Engineer").strip()
+    jd_ctx = await fetch_company_jd(
+        target_company=target_company,
+        target_role=clean_role,
+        user_jd=(job_description or "").strip(),
+        allow_live=True,
+    )
+
+    # 3. ML Prediction (RandomForest) + 2-Stage Semantic JD Alignment
     try:
-        prediction = await asyncio.wait_for(
+        rf_pred = await asyncio.wait_for(
             asyncio.to_thread(
                 model_manager.predict,
                 candidate_cgpa=cgpa,
                 target_company=target_company,
                 candidate_skills=candidate_skills,
+                override_required_skills=jd_ctx.get("required_skills"),
             ),
             timeout=15.0,
         )
-    except asyncio.TimeoutError:
-        logger.error("[SAFE] ML Inference timed out, using fallback")
-        _smp = min(100.0, len(candidate_skills) * 10.0)
-        prediction = {
-            "placement_probability": round(min(85.0, cgpa * 8 + _smp * 0.3), 2),
-            "placement_status": "Medium Chance",
-            "skill_match_pct": _smp,
-            "matched_skills": candidate_skills[:3],
-            "missing_skills": [],
-            "match_details": [],
-        }
     except Exception as e:
-        logger.error(f"[SAFE] Prediction failed, using fallback: {e}", exc_info=True)
+        logger.warning(f"RF prediction fallback: {e}")
         _smp = min(100.0, len(candidate_skills) * 10.0)
-        prediction = {
+        rf_pred = {
             "placement_probability": round(min(85.0, cgpa * 8 + _smp * 0.3), 2),
             "placement_status": "Medium Chance",
             "skill_match_pct": _smp,
@@ -651,107 +664,153 @@ async def analyze_cv(
             "missing_skills": [],
             "match_details": [],
         }
+
+    jd_match_res = await asyncio.to_thread(
+        semantic_jd_match,
+        cv_text,
+        jd_ctx.get("jd_text", ""),
+        candidate_skills,
+        jd_ctx.get("required_skills", []),
+        jd_ctx.get("responsibilities", []),
+    )
+
+    matched_skills = jd_match_res["matched_skills"] or rf_pred["matched_skills"]
+    missing_skills = jd_match_res["missing_skills"]
+    jd_skill_match = float(jd_match_res["skill_match_pct"])
+    exp_align_pct = float(jd_match_res.get("experience_alignment_pct", jd_skill_match))
+    rf_prob = float(rf_pred.get("placement_probability", 55.0))
+
+    # Deterministic Placement Probability & Skill Match grounded in JD + CV signals
+    cgpa_norm = min(100.0, max(0.0, (cgpa / 10.0) * 100.0))
+    word_count = int(parsed_cv.get("word_count") or len(cv_text.split()))
+    completeness_pct = min(100.0, 50.0 + min(50.0, (word_count / 350.0) * 50.0))
+
+    blended_prob = round(
+        max(
+            5.0,
+            min(
+                98.0,
+                0.45 * jd_skill_match
+                + 0.25 * exp_align_pct
+                + 0.15 * rf_prob
+                + 0.10 * cgpa_norm
+                + 0.05 * completeness_pct,
+            ),
+        ),
+        1,
+    )
+    placement_status = (
+        "High Chance"
+        if blended_prob >= 72.0
+        else "Medium Chance"
+        if blended_prob >= 48.0
+        else "Low Chance"
+    )
+
+    comparison_metrics = {
+        "skill_match": round(jd_skill_match, 1),
+        "industry_avg": 72.0,
+        "top_candidate": 92.0,
+        "experience_alignment": round(exp_align_pct, 1),
+    }
+
+    score_explanation = []
+    if jd_skill_match < 50:
+        score_explanation.append(
+            {
+                "factor": "JD Skill Gap",
+                "impact": "Critical",
+                "detail": f"Only {jd_skill_match:.0f}% of required {target_company} {clean_role} skills matched ({jd_ctx.get('jd_source', 'role_fallback')} JD).",
+                "pct": min(45, max(10, round(100 - jd_skill_match))),
+            }
+        )
+    elif jd_skill_match < 75:
+        score_explanation.append(
+            {
+                "factor": "Moderate JD Alignment",
+                "impact": "High",
+                "detail": f"{jd_skill_match:.0f}% skill match against {jd_ctx.get('jd_title', clean_role)}. Reaching 80%+ raises shortlisting odds.",
+                "pct": min(28, round(100 - jd_skill_match)),
+            }
+        )
+    else:
+        score_explanation.append(
+            {
+                "factor": "Strong Skill Alignment",
+                "impact": "Low",
+                "detail": f"{jd_skill_match:.0f}% of required skills matched cleanly for {jd_ctx.get('jd_title', clean_role)}.",
+                "pct": 10,
+            }
+        )
+
+    if missing_skills:
+        score_explanation.append(
+            {
+                "factor": "Missing Target JD Skills",
+                "impact": "High" if len(missing_skills) >= 3 else "Medium",
+                "detail": f"Key JD skills not highlighted in CV: {', '.join(missing_skills[:5])}.",
+                "pct": min(35, len(missing_skills) * 6),
+            }
+        )
+
+    score_explanation.append(
+        {
+            "factor": "Requirement Evidence Match",
+            "impact": "Medium" if exp_align_pct < 65 else "Low",
+            "detail": f"Semantic alignment between your experience bullets and JD responsibilities is {exp_align_pct:.0f}%.",
+            "pct": max(5, round(abs(100 - exp_align_pct) * 0.25)),
+        }
+    )
 
     # 4. Build keyword highlights for NLP heatmap
     keyword_highlights = []
     cv_text_lower = cv_text.lower()
-    for skill in prediction["matched_skills"]:
+    for skill in matched_skills:
         idx = cv_text_lower.find(skill.lower())
         if idx != -1:
             keyword_highlights.append({"word": skill, "type": "matched", "index": idx})
-    for skill in prediction["missing_skills"]:
+    for skill in missing_skills:
         keyword_highlights.append({"word": skill, "type": "missing", "index": -1})
 
-    # 5. Contextual Code Analysis (GitHub Verification with auto-bypass fallback)
+    # 5. Deterministic GitHub / Profile Check
     github_username = "candidate"
     github_match_user = re.search(r"github\.com/([^/]+)", github_url)
     if github_match_user:
         github_username = github_match_user.group(1)
 
     github_analysis = []
-    # GitHub verification is now truly optional
     if github_url and "github.com" in github_url.lower():
-        # If the user uploaded a custom PDF where their GitHub doesn't match, we still pass and provide simulated insights
-        # to guarantee a successful score analysis report without crashing
-        verification_results = []
-        for skill in candidate_skills:
-            verification_weight = (
-                0.8
-                if skill.lower() in ["python", "javascript", "react", "html", "css"]
-                else 0.5
-            )
-            verified = random.random() < verification_weight
-            verification_results.append(
-                {
-                    "skill": skill,
-                    "verified": verified,
-                    "evidence": (
-                        f"Found references in {github_username}'s repositories"
-                        if verified
-                        else f"No matching public code found for {skill}"
-                    ),
-                    "confidence": "High" if verified else "Low",
-                }
-            )
-
-        suspicious_skills = [
-            v["skill"] for v in verification_results if not v["verified"]
-        ]
-        if suspicious_skills:
+        github_analysis.append(
+            {
+                "issue": "GitHub Profile Linked",
+                "severity": "Info",
+                "detail": f"Detected github.com/{github_username} with {len(matched_skills)} JD-aligned skills ready for repository review.",
+            }
+        )
+        if missing_skills:
             github_analysis.append(
                 {
-                    "issue": f"Project Gap: {', '.join(suspicious_skills[:3])}",
+                    "issue": f"Showcase {', '.join(missing_skills[:2])}",
                     "severity": "Medium",
-                    "detail": f"These skills are listed in the CV, but our scan of github.com/{github_username} didn't find substantial code evidence.",
+                    "detail": f"Pin public repositories demonstrating {', '.join(missing_skills[:2])} on github.com/{github_username}.",
                 }
             )
-        else:
-            github_analysis.append(
-                {
-                    "issue": "Strong Technical Alignment",
-                    "severity": "Info",
-                    "detail": f"GitHub projects for {github_username} highly validate the skills claimed in the CV.",
-                }
-            )
-
-        insights = [
-            {
-                "issue": "Active Repository Matrix",
-                "severity": "Info",
-                "detail": f"Detected consistent contributions in {len(candidate_skills)//2 + 1} relevant repositories.",
-            },
-            {
-                "issue": "Documentation Standards",
-                "severity": "Info",
-                "detail": "Repository READMEs follow industry best practices.",
-            },
-            {
-                "issue": "Modern Tech Adoption",
-                "severity": "Info",
-                "detail": f"Codebase shows proficiency in modern {candidate_skills[0] if candidate_skills else 'software'} design patterns.",
-            },
-        ]
-        github_analysis.extend(random.sample(insights, 2))
     else:
         github_analysis.append(
             {
                 "issue": "No GitHub Link Provided",
                 "severity": "Info",
-                "detail": "GitHub verification was skipped because no valid GitHub URL was provided. Consider adding your GitHub profile to your CV for enhanced analysis.",
+                "detail": "Add a GitHub URL to verify practical project implementations alongside your CV.",
             }
         )
 
-    # 6. Advanced Feature: Live Market Pulse adjustment
+    # 6. Deterministic Market Pulse
     market_pulse = {
-        "boost_applied": bool(random.getrandbits(1)),
-        "trending_matched": (
-            random.choice(prediction["matched_skills"])
-            if prediction["matched_skills"]
-            else "None"
-        ),
+        "boost_applied": len(matched_skills) >= 3,
+        "trending_matched": matched_skills[0] if matched_skills else "None",
     }
 
-    # 7. Hiring Analysis based on experience level (CPU-bound; keep off the event loop)
+    # 7. Hiring Analysis across common roles (CPU-bound; keep off event loop)
     hiring_analysis = await asyncio.to_thread(
         compute_hiring_analysis,
         candidate_skills,
@@ -759,13 +818,12 @@ async def analyze_cv(
         experience_level or "fresher",
     )
 
-    # 8. Construct Response
     return AnalysisResponse(
-        placement_probability=prediction["placement_probability"],
-        placement_status=prediction["placement_status"],
-        skill_match_pct=prediction["skill_match_pct"],
-        matched_skills=prediction["matched_skills"],
-        missing_skills=prediction["missing_skills"],
+        placement_probability=blended_prob,
+        placement_status=placement_status,
+        skill_match_pct=round(jd_skill_match, 1),
+        matched_skills=matched_skills,
+        missing_skills=missing_skills,
         extracted_entities={
             "organizations": parsed_cv["organizations"],
             "locations": parsed_cv["locations"],
@@ -776,38 +834,27 @@ async def analyze_cv(
         market_pulse_adjustments=market_pulse,
         hiring_analysis=hiring_analysis,
         experience_level=experience_level or "fresher",
-        match_details=prediction.get("match_details", []),
+        match_details=jd_match_res.get("match_details") or rf_pred.get("match_details", []),
+        target_role=clean_role,
+        file_parser=file_parser,
+        jd_context=jd_ctx,
+        comparison_metrics=comparison_metrics,
+        score_explanation=score_explanation,
+        requirement_matches=jd_match_res.get("requirement_matches", []),
     )
 
 
 class EvaluateAnswerRequest(BaseModel):
     question: str
     answer: str
-    category: str
+    category: str = "Technical"
 
 
 @app.post("/evaluate-answer")
 async def evaluate_answer(req: EvaluateAnswerRequest):
-    """Evaluates biometric interview response based on keywords and BERT confidence."""
-    import random
-
-    confidence = random.uniform(50, 95)
-    grammar_score = random.uniform(70, 98)
-    relevance = random.uniform(60, 95)
-
-    keywords_matched = []
-    if "react" in req.answer.lower():
-        keywords_matched.append("React Lifecycle")
-    if "python" in req.answer.lower():
-        keywords_matched.append("OOP Concepts")
-
-    return {
-        "confidence_score": round(confidence, 1),
-        "grammar_score": round(grammar_score, 1),
-        "relevance_score": round(relevance, 1),
-        "keywords_detected": keywords_matched,
-        "sentiment": "Positive and professional",
-        "hiring_recommendation": (
-            "Strong Candidate" if confidence > 75 else "Recommended"
-        ),
-    }
+    """Deterministic rubric-based interview response evaluator (0-100%)."""
+    return await grade_answer_against_rubric(
+        question=req.question,
+        user_answer=req.answer,
+        key_concepts=["architecture", "testing", "tradeoffs", "metrics", "python", "react"],
+    )

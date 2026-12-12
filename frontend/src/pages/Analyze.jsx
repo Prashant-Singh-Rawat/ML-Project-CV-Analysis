@@ -19,13 +19,6 @@ import HealthcareProfessionalTemplate from '../components/templates/HealthcarePr
 import BusinessExecutiveTemplate from '../components/templates/BusinessExecutiveTemplate';
 import CreativeDesignerTemplate from '../components/templates/CreativeDesignerTemplate';
 
-
-
-const FALLBACK_COMPANIES = [
-  'Google', 'Amazon', 'Microsoft', 'Meta', 'Apple',
-  'Netflix', 'Infosys', 'TCS', 'Oracle', 'IBM', 'Adobe',
-];
-
 const TEMPLATE_COLORS = [
   { name: 'Blue',       value: '#2563eb' },
   { name: 'Green',      value: '#10b981' },
@@ -407,15 +400,9 @@ export default function Analyze() {
   const [isLoading, setIsLoading] = useState(false);
   const [analysisStage, setAnalysisStage] = useState(null);
   const [error, setError] = useState('');
-  const [companies, setCompanies] = useState(FALLBACK_COMPANIES);
   const abortControllerRef = useRef(null);
 
   const photoRef = useRef(null);
-
-  // Fetch companies
-  useEffect(() => {
-    api.get(`/companies`).then(r => setCompanies(r.data?.companies || FALLBACK_COMPANIES)).catch(err => console.error(err));
-  }, []);
 
   // Handle analyze (upload path)
   // Flow: poll /health → backend wakes → POST /analyze once → navigate
@@ -459,7 +446,8 @@ export default function Analyze() {
       const file = new File([blob], 'resume.pdf', { type: 'application/pdf' });
       const fd = new FormData();
       fd.append('cv_file', file);
-      fd.append('target_company', FALLBACK_COMPANIES[0] || 'Google');
+      fd.append('target_company', resumeData.experience?.[0]?.company || '');
+      fd.append('target_role', resumeData.profession || resumeData.experience?.[0]?.role || 'Software Engineer');
       fd.append('job_description', '');
       const data = await analyzeResume(fd, setAnalysisStage, controller.signal);
       await saveAnalysisHistory(data, resumeData.name ? `${resumeData.name} resume` : 'Built resume');
@@ -520,7 +508,7 @@ export default function Analyze() {
   const labelCls = "block text-xs font-semibold text-slate-500 mb-1 uppercase tracking-wide";
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/40 to-indigo-50/30">
+    <div className="min-h-screen bg-[#FBF6EF] text-[#101114]">
       <div className="max-w-6xl mx-auto px-4 py-10">
         <AnimatePresence mode="wait">
 
@@ -529,13 +517,13 @@ export default function Analyze() {
             <motion.div key="option_select" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
 
               <div className="text-center mb-12">
-                <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-full px-5 py-2 text-blue-700 text-sm font-semibold mb-5">
+                <div className="inline-flex items-center gap-2 bg-[#E7EDFF] border border-[#3569F6]/20 rounded-full px-5 py-2 text-[#3569F6] text-xs font-bold uppercase tracking-wider mb-5">
                   <FiFileText size={14} /> TonyCV · AI Resume Analyser
                 </div>
-                <h1 className="text-4xl md:text-5xl font-black text-slate-900 mb-4 leading-tight">
-                  Build a resume that <span className="text-blue-600">gets interviews</span>
+                <h1 className="font-display text-4xl md:text-5xl font-extrabold tracking-tight text-[#101114] mb-4 leading-tight">
+                  Build a resume that <span className="text-[#3569F6]">gets interviews</span>
                 </h1>
-                <p className="text-slate-500 text-lg max-w-xl mx-auto">
+                <p className="text-[#525560] text-lg max-w-xl mx-auto">
                   Upload your existing CV for instant AI analysis, or build a polished resume from scratch in minutes.
                 </p>
               </div>
@@ -954,7 +942,7 @@ export default function Analyze() {
                 </motion.div>
               )}
 
-              <InputForm onAnalyze={handleAnalyze} isLoading={isLoading} companies={companies} analysisStage={analysisStage} />
+              <InputForm onAnalyze={handleAnalyze} isLoading={isLoading} analysisStage={analysisStage} />
             </motion.div>
           )}
 

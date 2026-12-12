@@ -108,12 +108,20 @@ class ModelManager:
         print(f"Model trained with accuracy: {self.metrics['accuracy']}")
         return True
 
-    def predict(self, candidate_cgpa, target_company, candidate_skills):
+    def predict(
+        self,
+        candidate_cgpa,
+        target_company,
+        candidate_skills,
+        override_required_skills=None,
+    ):
         if self.model is None:
-            self.load_models()  # will auto‑train if needed
+            self.load_models()  # will auto-train if needed
 
-        req_skills = COMPANY_REQUIREMENTS.get(target_company, {}).get(
-            "required_skills", []
+        req_skills = (
+            list(override_required_skills)
+            if override_required_skills
+            else COMPANY_REQUIREMENTS.get(target_company, {}).get("required_skills", [])
         )
 
         # ── BERT Semantic Skill Matching ──────────────────────────────────────

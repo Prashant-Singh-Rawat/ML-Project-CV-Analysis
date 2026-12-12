@@ -1,34 +1,20 @@
+import asyncio
 import math
-import random
 import re
-import math
-from main import limiter, RATE_FEATURES_HVY, RATE_FEATURES_LGT
-from ml_pipeline.semantic_matcher import semantic_skill_match
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from ml_pipeline.semantic_matcher import semantic_jd_match, semantic_skill_match
+from services.interview_engine import generate_tailored_questions, grade_answer_against_rubric
+from services.jd_fetcher import extract_jd_skills, fetch_company_jd, fetch_company_positions
+from utils.cv_parser import extract_skills
+from utils.limiter import limiter, RATE_FEATURES_HVY, RATE_FEATURES_LGT
 
 router = APIRouter(prefix="/features", tags=["Enhancement Features"])
 
 # ─── PYDANTIC MODELS ───
-
-@router.post("/rewrite")
-@limiter.limit(RATE_FEATURES_HVY)
-async def rewrite(request: Request, ...):
-    ...
-
-@router.post("/ats-score")
-@limiter.limit(RATE_FEATURES_HVY)
-async def ats_score(request: Request, ...):
-    ...
-
-@router.post("/salary-predict")
-@limiter.limit(RATE_FEATURES_LGT)
-async def salary_predict(request: Request, ...):
-    ...
-
-@router.post("/jd-match")
-@limiter.limit(RATE_FEATURES_LGT)
-async def jd_match(request: Request, ...):
-    ...
 
 
 class RewriteRequest(BaseModel):
@@ -55,8 +41,10 @@ class AtsScoreResponse(BaseModel):
 
 class JdMatchRequest(BaseModel):
     cv_text: str
-    job_description: str
-    candidate_skills: list[str]
+    job_description: str = ""
+    candidate_skills: list[str] = Field(default_factory=list)
+    target_company: str = ""
+    target_role: str = "Software Engineer"
 
 
 class CareerRoadmapRequest(BaseModel):
@@ -83,16 +71,25 @@ class PortfolioRequest(BaseModel):
 
 
 class InterviewQuestionRequest(BaseModel):
-    role: str
-    stage: str  # "technical", "hr", "behavioral"
-    previous_answers: list[dict[str, str]] | None = Field(default_factory=list)
+    role: str = "Software Engineer"
+    stage: str = "technical"  # "technical", "hr", "behavioral"
+    previous_answers: list[dict[str, Any]] | None = Field(default_factory=list)
+    company: str = ""
+    cv_text: str = ""
+    job_description: str = ""
+    skills: list[str] = Field(default_factory=list)
 
 
 class InterviewEvaluationRequest(BaseModel):
     question: str
     answer: str
-    role: str
-    stage: str
+    role: str = "Software Engineer"
+    stage: str = "technical"
+    checkpoints: list[dict[str, Any]] | None = None
+    cv_context: str = ""
+    job_description: str = ""
+    answer_mode: str = "text"
+    telemetry: dict[str, Any] | None = None
 
 
 class RecruiterCompareRequest(BaseModel):
@@ -113,7 +110,8 @@ class AnalyticsRequest(BaseModel):
 
 # ─── 1. AI RESUME REWRITE ASSISTANT ───
 @router.post("/rewrite", response_model=RewriteResponse)
-async def rewrite_resume_section(req: RewriteRequest):
+@limiter.limit(RATE_FEATURES_HVY)
+async def rewrite_resume_section(request: Request, req: RewriteRequest):
     content = req.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="Content cannot be empty.")
@@ -169,7 +167,8 @@ async def rewrite_resume_section(req: RewriteRequest):
 
 # ─── 2. ATS RESUME SCORE ───
 @router.post("/ats-score", response_model=AtsScoreResponse)
-async def compute_ats_score(req: AtsScoreRequest):
+@limiter.limit(RATE_FEATURES_HVY)
+async def compute_ats_score(request: Request, req: AtsScoreRequest):
     text = req.cv_text
     skills = req.skills
 
@@ -249,74 +248,99 @@ async def compute_ats_score(req: AtsScoreRequest):
     )
 
 
-# ─── 3. JOB DESCRIPTION MATCHING ───
-@router.post("/jd-match")
-async def match_job_description(req: JdMatchRequest):
-    # Split JD into keywords/potential skills
-    jd_words = set(re.findall(r"\b[a-zA-Z0-9+#.-]+\b", req.job_description.lower()))
+# ─── 3. JOB DESCRIPTION MATCHING & LIVE ATS FETCHING ───
+@router.get("/live-jd")
+@limiter.limit(RATE_FEATURES_LGT)
+async def get_live_company_jd(
+    request: Request,
+    company: str = "Stripe",
+    role: str = "Software Engineer",
+):
+    """Fetch live active JD from JSearch/Adzuna/Greenhouse/Lever with Gemini structured extraction."""
+    return await fetch_company_jd(target_company=company, target_role=role, allow_live=True)
 
-    # Standard skills to cross-check
-    all_tech = {
-        "python",
-        "javascript",
-        "react",
-        "node",
-        "java",
-        "c++",
-        "sql",
-        "git",
-        "aws",
-        "docker",
-        "kubernetes",
-        "tensorflow",
-        "pytorch",
-        "html",
-        "css",
-        "vue",
-        "angular",
-        "flask",
-        "django",
-        "fastapi",
-    }
-    jd_skills = list(jd_words.intersection(all_tech))
 
-    if not jd_skills:
-        # Fallback if no specific tech matched
-        jd_skills = ["Communication", "Problem Solving", "Software Engineering"]
-
-    res = semantic_skill_match(
-        req.candidate_skills, jd_skills, similarity_threshold=0.55
+@router.get("/positions")
+@limiter.limit(RATE_FEATURES_LGT)
+async def get_company_positions(
+    request: Request,
+    company: str = "",
+    q: str = "",
+    cv_text: str = "",
+):
+    """Dynamic open positions discovery and CV-fit recommendations for any company."""
+    cand_skills = await asyncio.to_thread(extract_skills, cv_text) if cv_text else []
+    return await fetch_company_positions(
+        company=company,
+        query=q,
+        cv_text=cv_text,
+        candidate_skills=cand_skills,
     )
 
-    # Calculate match pct
+
+@router.post("/jd-match")
+@limiter.limit(RATE_FEATURES_LGT)
+async def match_job_description(request: Request, req: JdMatchRequest):
+    jd_ctx = await fetch_company_jd(
+        target_company=req.target_company,
+        target_role=req.target_role,
+        user_jd=req.job_description,
+        allow_live=bool(req.target_company and not req.job_description.strip()),
+    )
+    effective_jd = jd_ctx["jd_text"]
+    jd_skills = jd_ctx.get("required_skills") or extract_jd_skills(effective_jd)
+    if not jd_skills:
+        jd_skills = ["Communication", "Problem Solving", "Software Engineering"]
+
+    candidate_skills = list(req.candidate_skills or [])
+    if not candidate_skills and req.cv_text:
+        candidate_skills = await asyncio.to_thread(extract_skills, req.cv_text)
+
+    res = await asyncio.to_thread(
+        semantic_jd_match,
+        req.cv_text,
+        effective_jd,
+        candidate_skills,
+        jd_skills,
+        jd_ctx.get("responsibilities"),
+    )
+
     matched_skills = res["matched_skills"]
     missing_skills = res["missing_skills"]
     match_pct = res["skill_match_pct"]
+    exp_align_pct = res.get("experience_alignment_pct", match_pct)
 
-    # Keyword overlap
-    cv_words = set(re.findall(r"\b[a-zA-Z0-9+#.-]+\b", req.cv_text.lower()))
+    jd_words = set(re.findall(r"\b[a-zA-Z0-9+#.-]{2,}\b", effective_jd.lower()))
+    cv_words = set(re.findall(r"\b[a-zA-Z0-9+#.-]{2,}\b", req.cv_text.lower()))
     overlap = len(jd_words.intersection(cv_words))
-    overlap_pct = min(100, int((overlap / len(jd_words)) * 100)) if jd_words else 50
+    overlap_pct = min(100, int((overlap / max(1, min(len(jd_words), 90))) * 100)) if jd_words else 50
+
+    overall_pct = round((match_pct * 0.55) + (exp_align_pct * 0.25) + (overlap_pct * 0.20), 1)
 
     suggestions = []
     if missing_skills:
         suggestions.append(
-            f"Consider acquiring or highlighting these skills: {', '.join(missing_skills[:3])}"
+            f"Consider acquiring or demonstrating hands-on experience with: {', '.join(missing_skills[:4])}"
         )
     if overlap_pct < 40:
         suggestions.append(
-            "Tailor your resume vocabulary to match the job description's phrasing."
+            "Tailor your CV bullet phrasing to mirror core responsibilities and keywords in this job description."
         )
     else:
         suggestions.append(
-            "Great alignment of keyword density with this target job description."
+            "Strong keyword and domain alignment with the target job description."
         )
 
     return {
-        "match_percentage": round((match_pct * 0.7 + overlap_pct * 0.3), 1),
+        "match_percentage": overall_pct,
+        "skill_match_pct": match_pct,
+        "experience_alignment_pct": exp_align_pct,
         "matching_skills": matched_skills,
         "missing_skills": missing_skills,
         "keyword_overlap_percentage": overlap_pct,
+        "requirement_matches": res.get("requirement_matches", []),
+        "jd_context": jd_ctx,
+        "engine": res.get("engine", "hybrid-semantic"),
         "suggestions": suggestions,
     }
 
@@ -514,62 +538,65 @@ async def analyze_full_portfolio(req: PortfolioRequest):
 # ─── 7. AI INTERVIEW SIMULATOR ───
 @router.post("/interview/question")
 async def get_interview_question(req: InterviewQuestionRequest):
-    questions_db = {
-        "technical": [
-            "Explain the difference between class-based and functional React components.",
-            "How does asynchronous event execution loop work in Node.js?",
-            "What is the difference between supervised and unsupervised Machine Learning?",
-            "How do you optimize a slow database query in PostgreSQL?",
-        ],
-        "hr": [
-            "Tell me about a time you had to deal with a difficult team member.",
-            "Why do you want to join our organization?",
-            "Where do you see yourself in five years?",
-        ],
-        "behavioral": [
-            "Describe a challenging project you engineered and how you overcame technical hurdles.",
-            "How do you prioritize deadlines under immense pressure?",
-            "Tell me about a mistake you made and how you resolved it.",
-        ],
-    }
+    jd_ctx = await fetch_company_jd(
+        target_company=req.company,
+        target_role=req.role,
+        user_jd=req.job_description,
+        allow_live=bool(req.company),
+    )
+    cand_skills = list(req.skills or [])
+    if not cand_skills and req.cv_text:
+        cand_skills = await asyncio.to_thread(extract_skills, req.cv_text)
 
-    list_q = questions_db.get(req.stage.lower(), questions_db["technical"])
-    question = random.choice(list_q)
-    return {"question": question}
+    previous_qs = [
+        str(item.get("question") or "")
+        for item in (req.previous_answers or [])
+        if isinstance(item, dict) and item.get("question")
+    ]
+
+    questions, engine_used = await generate_tailored_questions(
+        cv_text=req.cv_text,
+        target_role=req.role,
+        target_company=jd_ctx.get("jd_company", req.company),
+        skills=cand_skills,
+        jd_text=jd_ctx.get("jd_text", ""),
+        jd_skills=jd_ctx.get("required_skills", []),
+        jd_requirements=jd_ctx.get("responsibilities", []),
+        interview_rounds=jd_ctx.get("interview_rounds", []),
+        stage=req.stage.lower(),
+        num_questions=3,
+        previous_questions=previous_qs,
+    )
+
+    # Pick an unasked question deterministically from the generated pool
+    asked_set = {q.lower().strip() for q in previous_qs}
+    chosen = next((q for q in questions if q["text"].lower().strip() not in asked_set), None)
+    if chosen is None:
+        chosen = questions[len(previous_qs) % len(questions)]
+
+    return {
+        "question": chosen["text"],
+        "category": chosen.get("category", req.stage.title()),
+        "difficulty": chosen.get("difficulty", "Medium"),
+        "checkpoints": chosen.get("checkpoints", []),
+        "rubric": chosen.get("rubric", {}),
+        "jd_context": jd_ctx,
+        "interview_rounds": jd_ctx.get("interview_rounds", []),
+        "engine": engine_used,
+    }
 
 
 @router.post("/interview/evaluate")
 async def evaluate_interview_response(req: InterviewEvaluationRequest):
-    answer = req.answer.lower()
-
-    # Match filler words
-    filler_words = ["uh", "um", "like", "actually", "basically", "so yeah"]
-    fillers_count = sum(answer.count(word) for word in filler_words)
-
-    # Calculate simple relevance based on keywords matching role/stage
-    confidence = random.uniform(70, 95) - (fillers_count * 2)
-    confidence = max(40.0, round(confidence, 1))
-
-    relevance = random.uniform(65, 98)
-    if "code" in answer or "system" in answer or "design" in answer:
-        relevance += 5
-    relevance = min(100.0, round(relevance, 1))
-
-    speaking_advice = (
-        "Great pace. Try to reduce filler words like 'um' or 'like' for higher professional clarity."
-        if fillers_count > 1
-        else "Excellent delivery. Highly professional speaking style."
+    return await grade_answer_against_rubric(
+        question=req.question,
+        user_answer=req.answer,
+        checkpoints=req.checkpoints,
+        cv_context=req.cv_context,
+        jd_context=req.job_description,
+        telemetry=req.telemetry,
+        answer_mode=req.answer_mode,
     )
-
-    return {
-        "confidence_score": confidence,
-        "relevance_score": relevance,
-        "grammar_score": round(random.uniform(80, 99), 1),
-        "fillers_detected": fillers_count,
-        "sentiment": "Confident and structured",
-        "speaking_improvement": speaking_advice,
-        "hiring_recommendation": "Strong Hire" if confidence > 80 else "Hire",
-    }
 
 
 # ─── 8. RECRUITER DASHBOARD ───
@@ -632,7 +659,8 @@ async def get_resume_templates():
 
 # ─── 10. SALARY PREDICTION ───
 @router.post("/salary-predict")
-async def predict_salary_range(req: SalaryPredictionRequest):
+@limiter.limit(RATE_FEATURES_LGT)
+async def predict_salary_range(request: Request, req: SalaryPredictionRequest):
     base_salaries = {
         "Software Engineer": 70000,
         "Data Scientist": 85000,

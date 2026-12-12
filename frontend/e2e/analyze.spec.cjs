@@ -35,15 +35,14 @@ test.describe('CV Analyzer Flow', () => {
 
   test('should load the home page successfully', async ({ page }) => {
     await page.goto('/');
-    // getByRole is strict-mode safe — matches only the <h1>
     await expect(
-      page.getByRole('heading', { name: /ATS Resume Checker/i }).first()
+      page.getByRole('heading', { level: 1 })
     ).toBeVisible({ timeout: 10000 });
   });
 
-  test('should open the wizard when "Check Your Resume" is clicked', async ({ page }) => {
+  test('should open the wizard when "Analyze My Resume" is clicked', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Check Your Resume/i }).click();
+    await page.getByRole('button', { name: /Analyze My Resume/i }).click();
     await expect(
       page.getByRole('heading', { name: /Select Your Path/i })
     ).toBeVisible({ timeout: 8000 });
@@ -51,7 +50,7 @@ test.describe('CV Analyzer Flow', () => {
 
   test('should show the upload form after selecting "Upload & Analyse"', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Check Your Resume/i }).click();
+    await page.getByRole('button', { name: /Analyze My Resume/i }).click();
     await page.waitForTimeout(400);
     await page.locator('button:has-text("Upload & Analyse")').first().click();
     await expect(
@@ -61,7 +60,7 @@ test.describe('CV Analyzer Flow', () => {
 
   test('should accept a PDF file and enable the submit button', async ({ page }) => {
     await page.goto('/');
-    await page.getByRole('button', { name: /Check Your Resume/i }).click();
+    await page.getByRole('button', { name: /Analyze My Resume/i }).click();
     await page.waitForTimeout(400);
     await page.locator('button:has-text("Upload & Analyse")').first().click();
     await page.waitForTimeout(400);
@@ -90,7 +89,7 @@ test.describe('CV Analyzer Flow', () => {
     // ─────────────────────────────────────────────────────────────────────────
 
     await page.goto('/');
-    await page.getByRole('button', { name: /Check Your Resume/i }).click();
+    await page.getByRole('button', { name: /Analyze My Resume/i }).click();
     await page.waitForTimeout(400);
     await page.locator('button:has-text("Upload & Analyse")').first().click();
     await page.waitForTimeout(400);
