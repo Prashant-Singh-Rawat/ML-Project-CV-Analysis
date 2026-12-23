@@ -229,54 +229,68 @@ const AuthPage = ({ onAuthSuccess }) => {
     let succeeded = false;
 
     try {
-      const isReady = await ensureBackendReady(setAuthStage, controller.signal);
-      if (!isReady) {
-        if (!controller.signal.aborted) {
-          setError('TonyCV server is taking longer than expected. Please click Retry.');
-        }
-        return;
-      }
-
       setAuthStage('signing-in');
       const fp = deviceFingerprint || 'fallback-' + email;
-      if (mode === 'register') {
-        if (password !== confirmPassword) {
-          setError('Passwords do not match.');
-          return;
-        }
-        const res = await api.post(
-          `/auth/register`,
-          {
-            email,
-            name,
-            password,
-            device_fingerprint: fp,
-            phone: phone || null,
-            updates_enabled: updatesEnabled,
-          },
-          { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
-        );
-        localStorage.setItem('tonycv_token', res.data.access_token);
-        localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
-        succeeded = true;
-        setAuthStage('success');
-        redirectTimerRef.current = setTimeout(() => onAuthSuccess(res.data.user), 600);
-      } else {
-        const res = await api.post(
-          `/auth/login`,
-          { email, password, device_fingerprint: fp },
-          { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
-        );
-        localStorage.setItem('tonycv_token', res.data.access_token);
-        localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
-        succeeded = true;
-        setAuthStage('success');
-        redirectTimerRef.current = setTimeout(() => onAuthSuccess(res.data.user), 600);
+      if (mode === 'register' && password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
       }
+      const postAuth = () =>
+        mode === 'register'
+          ? api.post(
+              `/auth/register`,
+              {
+                email,
+                name,
+                password,
+                device_fingerprint: fp,
+                phone: phone || null,
+                updates_enabled: updatesEnabled,
+              },
+              { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+            )
+          : api.post(
+              `/auth/login`,
+              { email, password, device_fingerprint: fp },
+              { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+            );
+
+      let res;
+      try {
+        res = await postAuth();
+      } catch (firstErr) {
+        if (
+          !firstErr.response &&
+          firstErr.name !== 'AbortError' &&
+          firstErr.name !== 'CanceledError' &&
+          !controller.signal.aborted
+        ) {
+          const isReady = await ensureBackendReady(setAuthStage, controller.signal);
+          if (!isReady) {
+            if (!controller.signal.aborted) {
+              setError('TonyCV server is taking longer than expected. Please click Retry.');
+            }
+            return;
+          }
+          setAuthStage('signing-in');
+          res = await postAuth();
+        } else {
+          throw firstErr;
+        }
+      }
+      localStorage.setItem('tonycv_token', res.data.access_token);
+      localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
+      succeeded = true;
+      setAuthStage('success');
+      redirectTimerRef.current = setTimeout(() => onAuthSuccess(res.data.user), 600);
     } catch (err) {
       if (err.name === 'AbortError' || err.name === 'CanceledError' || controller.signal.aborted) return;
       if (!err.response) markBackendUnhealthy();
-      setError(classifyError(err));
+      if (err.response?.status === 401 && mode === 'login') {
+        setError('Invalid email or password. If you are new to this live server, click "Create Account" or "Continue with Google".');
+      } else {
+        setError(classifyError(err));
+      }
     } finally {
       setIsLoading(false);
       if (!succeeded) setAuthStage(null);
@@ -298,28 +312,44 @@ const AuthPage = ({ onAuthSuccess }) => {
     setAuthStage('connecting');
     let succeeded = false;
     try {
-      const isReady = await ensureBackendReady(setAuthStage, controller.signal);
-      if (!isReady) {
-        if (!controller.signal.aborted) {
-          setError('TonyCV server is taking longer than expected. Please try again.');
-        }
-        return;
-      }
-
       setAuthStage('signing-in');
       const fpToUse = deviceFingerprint || 'fp-' + gEmail;
-      const res = await api.post(
-        `/auth/google`,
-        {
-          google_id_token,
-          google_access_token,
-          name: gName,
-          email: gEmail,
-          google_id,
-          device_fingerprint: fpToUse,
-        },
-        { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
-      );
+      const postGoogle = () =>
+        api.post(
+          `/auth/google`,
+          {
+            google_id_token,
+            google_access_token,
+            name: gName,
+            email: gEmail,
+            google_id,
+            device_fingerprint: fpToUse,
+          },
+          { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+        );
+      let res;
+      try {
+        res = await postGoogle();
+      } catch (firstErr) {
+        if (
+          !firstErr.response &&
+          firstErr.name !== 'AbortError' &&
+          firstErr.name !== 'CanceledError' &&
+          !controller.signal.aborted
+        ) {
+          const isReady = await ensureBackendReady(setAuthStage, controller.signal);
+          if (!isReady) {
+            if (!controller.signal.aborted) {
+              setError('TonyCV server is taking longer than expected. Please try again.');
+            }
+            return;
+          }
+          setAuthStage('signing-in');
+          res = await postGoogle();
+        } else {
+          throw firstErr;
+        }
+      }
       localStorage.setItem('tonycv_token', res.data.access_token);
       localStorage.setItem('tonycv_user', JSON.stringify(res.data.user));
       succeeded = true;

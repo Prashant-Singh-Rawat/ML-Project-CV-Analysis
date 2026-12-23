@@ -89,40 +89,24 @@ const RegisterPopup = ({ isOpen, onClose, onAuthSuccess }) => {
     setSuccessMsg('');
 
     try {
-      const isReady = await ensureBackendReady(setAuthStage, controller.signal);
-      if (!isReady) {
-        if (!controller.signal.aborted) {
-          setError('TonyCV server is taking longer than expected to wake up. Please click Sign In to retry.');
-        }
-        return;
-      }
-
       setAuthStage('signing-in');
       const fp = deviceFingerprint || 'web-fingerprint-' + email;
-      if (mode === 'register') {
-        const response = await api.post(
-          '/auth/register',
-          {
-            email,
-            name,
-            password,
-            device_fingerprint: fp,
-            phone: phone || null,
-            updates_enabled: updatesEnabled,
-          },
-          { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
-        );
-
-        const data = response.data;
-        localStorage.setItem('tonycv_token', data.access_token);
-        localStorage.setItem('tonycv_user', JSON.stringify(data.user));
-        setSuccessMsg('Account registered successfully!');
-        redirectTimerRef.current = setTimeout(() => {
-          if (onAuthSuccess) onAuthSuccess(data.user);
-          onClose();
-        }, 700);
-      } else {
-        const response = await api.post(
+      const postAuth = async () => {
+        if (mode === 'register') {
+          return api.post(
+            '/auth/register',
+            {
+              email,
+              name,
+              password,
+              device_fingerprint: fp,
+              phone: phone || null,
+              updates_enabled: updatesEnabled,
+            },
+            { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+          );
+        }
+        return api.post(
           '/auth/login',
           {
             email,
@@ -131,16 +115,40 @@ const RegisterPopup = ({ isOpen, onClose, onAuthSuccess }) => {
           },
           { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
         );
+      };
 
-        const data = response.data;
-        localStorage.setItem('tonycv_token', data.access_token);
-        localStorage.setItem('tonycv_user', JSON.stringify(data.user));
-        setSuccessMsg('Logged in successfully!');
-        redirectTimerRef.current = setTimeout(() => {
-          if (onAuthSuccess) onAuthSuccess(data.user);
-          onClose();
-        }, 700);
+      let response;
+      try {
+        response = await postAuth();
+      } catch (firstErr) {
+        if (
+          !firstErr.response &&
+          firstErr.name !== 'AbortError' &&
+          firstErr.name !== 'CanceledError' &&
+          !controller.signal.aborted
+        ) {
+          const isReady = await ensureBackendReady(setAuthStage, controller.signal);
+          if (!isReady) {
+            if (!controller.signal.aborted) {
+              setError('TonyCV API server is still warming up. Please try again in a few seconds.');
+            }
+            return;
+          }
+          setAuthStage('signing-in');
+          response = await postAuth();
+        } else {
+          throw firstErr;
+        }
       }
+
+      const data = response.data;
+      localStorage.setItem('tonycv_token', data.access_token);
+      localStorage.setItem('tonycv_user', JSON.stringify(data.user));
+      setSuccessMsg(mode === 'register' ? 'Account registered successfully!' : 'Logged in successfully!');
+      redirectTimerRef.current = setTimeout(() => {
+        if (onAuthSuccess) onAuthSuccess(data.user);
+        onClose();
+      }, 600);
     } catch (err) {
       if (err.name === 'AbortError' || err.name === 'CanceledError' || controller.signal.aborted) {
         return;
@@ -148,7 +156,11 @@ const RegisterPopup = ({ isOpen, onClose, onAuthSuccess }) => {
       if (!err.response) {
         markBackendUnhealthy();
       }
-      setError(classifyError(err));
+      if (err.response?.status === 401 && mode === 'login') {
+        setError('Invalid email or password. If you are new to the live cloud server, click "Create Account" or "Continue with Google".');
+      } else {
+        setError(classifyError(err));
+      }
     } finally {
       setLoading(false);
       setAuthStage(null);
@@ -176,25 +188,42 @@ const RegisterPopup = ({ isOpen, onClose, onAuthSuccess }) => {
           setEmail(payload.email || '');
           setName(payload.name || '');
 
-          const isReady = await ensureBackendReady(setAuthStage, controller.signal);
-          if (!isReady) {
-            throw new Error('TonyCV server is taking longer than expected. Please try again.');
-          }
-
           setAuthStage('signing-in');
           const fpToUse = deviceFingerprint || 'fp-' + (payload.email || Date.now());
-          const authRes = await api.post(
-            '/auth/google',
-            {
-              google_id_token,
-              google_access_token,
-              name: payload.name || (payload.email ? payload.email.split('@')[0] : 'Google User'),
-              email: payload.email || '',
-              google_id: payload.sub || '',
-              device_fingerprint: fpToUse,
-            },
-            { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
-          );
+          const postGoogle = () =>
+            api.post(
+              '/auth/google',
+              {
+                google_id_token,
+                google_access_token,
+                name: payload.name || (payload.email ? payload.email.split('@')[0] : 'Google User'),
+                email: payload.email || '',
+                google_id: payload.sub || '',
+                device_fingerprint: fpToUse,
+              },
+              { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+            );
+
+          let authRes;
+          try {
+            authRes = await postGoogle();
+          } catch (firstErr) {
+            if (
+              !firstErr.response &&
+              firstErr.name !== 'AbortError' &&
+              firstErr.name !== 'CanceledError' &&
+              !controller.signal.aborted
+            ) {
+              const isReady = await ensureBackendReady(setAuthStage, controller.signal);
+              if (!isReady) {
+                throw new Error('TonyCV API server is still warming up. Please try again.');
+              }
+              setAuthStage('signing-in');
+              authRes = await postGoogle();
+            } else {
+              throw firstErr;
+            }
+          }
 
           const data = authRes.data;
           localStorage.setItem('tonycv_token', data.access_token);
@@ -481,7 +510,7 @@ const RegisterPopup = ({ isOpen, onClose, onAuthSuccess }) => {
 
             {authStage === 'waking' && (
               <div className="p-2.5 bg-[#FAF3D3] border border-[#D49A1A]/30 text-[#9A6E04] rounded-xl text-xs font-semibold text-center flex items-center justify-between gap-2">
-                <span>Server is waking up (takes ~30–60s on free hosting)...</span>
+                <span>Connecting to TonyCV cloud backend…</span>
                 <button
                   type="button"
                   onClick={cancelPendingRequest}

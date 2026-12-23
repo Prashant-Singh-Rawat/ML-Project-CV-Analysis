@@ -110,24 +110,10 @@ async def lifespan(app_instance: FastAPI):
             },
         )
 
-        # Phase 2: Load ML artifacts off the event loop so /health responds immediately
-        _t2 = time.time()
-        loaded = await asyncio.to_thread(model_manager.load_models)
-        if not loaded:
-            logger.info(
-                "startup_model_train_begin",
-                extra={"stage": "model_train", "status": "begin"},
-            )
-            await asyncio.to_thread(model_manager.train_models)
-            logger.info(
-                "startup_model_train_complete",
-                extra={
-                    "stage": "model_train",
-                    "status": "complete",
-                    "duration_s": round(time.time() - _t2, 2),
-                },
-            )
-        else:
+        # Phase 2: Keep ML artifacts lazy-loaded so /health and /auth respond in sub-second cold start
+        if not os.getenv("VERCEL") and os.path.exists(model_manager.model_path):
+            _t2 = time.time()
+            await asyncio.to_thread(model_manager.load_models)
             logger.info(
                 "startup_model_loaded",
                 extra={

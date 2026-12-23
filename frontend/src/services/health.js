@@ -24,16 +24,16 @@ const healthClient = axios.create({
       window.location.hostname === '127.0.0.1')
       ? 'http://localhost:8000'
       : 'https://tonycv-api.vercel.app'),
-  timeout: 8000, // 8s per health check attempt so sleeping backends switch promptly to 'waking'
+  timeout: 15000, // 15s per health check attempt to accommodate serverless cold boot
 });
 
 /**
  * Polling configuration constants.
  * Adjust here to change the overall warm-up behaviour.
  */
-const HEALTH_RETRY_INTERVAL_MS = 4000; // Wait 4s between retries
-const MAX_WARMUP_MS = 180000; // Give up after 3 minutes total
-const MAX_RETRY_INTERVAL_MS = 10000; // Cap backoff at 10s
+const HEALTH_RETRY_INTERVAL_MS = 2000; // Wait 2s between retries
+const MAX_WARMUP_MS = 120000; // Give up after 2 minutes total
+const MAX_RETRY_INTERVAL_MS = 6000; // Cap backoff at 6s
 
 /**
  * Poll GET /health until the backend responds 200 or we time out.

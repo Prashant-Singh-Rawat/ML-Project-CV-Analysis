@@ -31,7 +31,7 @@ export default function PremiumFooter() {
                 <FiArrowUpRight size={12} aria-hidden="true" />
               </a>
               <a
-                href="https://tonycv-backend.onrender.com/docs"
+                href="https://tonycv-api.vercel.app/docs"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/8 hover:bg-white/14 text-xs font-medium text-white transition-colors"
