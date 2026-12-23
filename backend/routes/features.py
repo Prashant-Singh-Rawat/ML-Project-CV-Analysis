@@ -1,14 +1,22 @@
 import asyncio
 import math
+import random
 import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ml_pipeline.semantic_matcher import semantic_jd_match, semantic_skill_match
-from services.interview_engine import generate_tailored_questions, grade_answer_against_rubric
-from services.jd_fetcher import extract_jd_skills, fetch_company_jd, fetch_company_positions
+from ml_pipeline.semantic_matcher import semantic_jd_match
+from services.interview_engine import (
+    generate_tailored_questions,
+    grade_answer_against_rubric,
+)
+from services.jd_fetcher import (
+    extract_jd_skills,
+    fetch_company_jd,
+    fetch_company_positions,
+)
 from utils.cv_parser import extract_skills
 from utils.limiter import limiter, RATE_FEATURES_HVY, RATE_FEATURES_LGT
 
@@ -257,7 +265,9 @@ async def get_live_company_jd(
     role: str = "Software Engineer",
 ):
     """Fetch live active JD from JSearch/Adzuna/Greenhouse/Lever with Gemini structured extraction."""
-    return await fetch_company_jd(target_company=company, target_role=role, allow_live=True)
+    return await fetch_company_jd(
+        target_company=company, target_role=role, allow_live=True
+    )
 
 
 @router.get("/positions")
@@ -313,9 +323,15 @@ async def match_job_description(request: Request, req: JdMatchRequest):
     jd_words = set(re.findall(r"\b[a-zA-Z0-9+#.-]{2,}\b", effective_jd.lower()))
     cv_words = set(re.findall(r"\b[a-zA-Z0-9+#.-]{2,}\b", req.cv_text.lower()))
     overlap = len(jd_words.intersection(cv_words))
-    overlap_pct = min(100, int((overlap / max(1, min(len(jd_words), 90))) * 100)) if jd_words else 50
+    overlap_pct = (
+        min(100, int((overlap / max(1, min(len(jd_words), 90))) * 100))
+        if jd_words
+        else 50
+    )
 
-    overall_pct = round((match_pct * 0.55) + (exp_align_pct * 0.25) + (overlap_pct * 0.20), 1)
+    overall_pct = round(
+        (match_pct * 0.55) + (exp_align_pct * 0.25) + (overlap_pct * 0.20), 1
+    )
 
     suggestions = []
     if missing_skills:
@@ -570,7 +586,9 @@ async def get_interview_question(req: InterviewQuestionRequest):
 
     # Pick an unasked question deterministically from the generated pool
     asked_set = {q.lower().strip() for q in previous_qs}
-    chosen = next((q for q in questions if q["text"].lower().strip() not in asked_set), None)
+    chosen = next(
+        (q for q in questions if q["text"].lower().strip() not in asked_set), None
+    )
     if chosen is None:
         chosen = questions[len(previous_qs) % len(questions)]
 

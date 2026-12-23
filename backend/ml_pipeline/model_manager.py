@@ -33,9 +33,7 @@ def _train_and_save():
 
     # Encode and prepare features
     df_encoded = pd.get_dummies(df, columns=["TargetCompany"])
-    X = df_encoded.drop(
-        ["PlacementProbability", "PlacementStatus", "Skills"], axis=1
-    )
+    X = df_encoded.drop(["PlacementProbability", "PlacementStatus", "Skills"], axis=1)
     y = df["PlacementStatus"]
     feature_names = X.columns.tolist()
 

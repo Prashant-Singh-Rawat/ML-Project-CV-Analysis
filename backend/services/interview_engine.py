@@ -23,9 +23,9 @@ from utils.logger import logger
 
 def classify_score(score: float) -> str:
     """Deterministic classification band:
-      0-39%  -> Incorrect
-      40-74% -> Partially Correct
-      75-100% -> Correct
+    0-39%  -> Incorrect
+    40-74% -> Partially Correct
+    75-100% -> Correct
     """
     val = round(max(0.0, min(100.0, float(score))))
     if val < 40:
@@ -35,17 +35,26 @@ def classify_score(score: float) -> str:
     return "Correct"
 
 
-def normalize_checkpoints(raw_checkpoints: list[dict[str, Any]] | None, fallback_concepts: list[str] | None = None) -> list[dict[str, Any]]:
+def normalize_checkpoints(
+    raw_checkpoints: list[dict[str, Any]] | None,
+    fallback_concepts: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """Normalize atomic rubric checkpoints so integer weights sum strictly to 100."""
     items: list[dict[str, Any]] = []
     for idx, cp in enumerate(raw_checkpoints or []):
         if not isinstance(cp, dict):
             continue
-        criterion = str(cp.get("criterion") or cp.get("description") or cp.get("point") or "").strip()
+        criterion = str(
+            cp.get("criterion") or cp.get("description") or cp.get("point") or ""
+        ).strip()
         if not criterion:
             continue
         raw_kw = cp.get("keywords") or cp.get("concepts") or []
-        keywords = [str(k).strip() for k in raw_kw if str(k).strip()] if isinstance(raw_kw, list) else []
+        keywords = (
+            [str(k).strip() for k in raw_kw if str(k).strip()]
+            if isinstance(raw_kw, list)
+            else []
+        )
         weight = max(1.0, float(cp.get("weight") or 20.0))
         items.append(
             {
@@ -59,7 +68,12 @@ def normalize_checkpoints(raw_checkpoints: list[dict[str, Any]] | None, fallback
     if not items:
         concepts = [c.strip() for c in (fallback_concepts or []) if c and c.strip()][:4]
         if not concepts:
-            concepts = ["architecture & technical approach", "concrete implementation details", "edge cases & tradeoffs", "measurable outcomes"]
+            concepts = [
+                "architecture & technical approach",
+                "concrete implementation details",
+                "edge cases & tradeoffs",
+                "measurable outcomes",
+            ]
         for idx, concept in enumerate(concepts):
             items.append(
                 {
@@ -97,7 +111,10 @@ async def _call_gemini(prompt: str, model: str = "gemini-2.5-flash") -> str | No
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
+        "generationConfig": {
+            "temperature": 0.25,
+            "responseMimeType": "application/json",
+        },
     }
     try:
         async with httpx.AsyncClient(timeout=28.0) as client:
@@ -109,7 +126,9 @@ async def _call_gemini(prompt: str, model: str = "gemini-2.5-flash") -> str | No
                     if parts:
                         return parts[0].get("text")
             else:
-                logger.warning("Gemini API non-200 response", extra={"status": resp.status_code})
+                logger.warning(
+                    "Gemini API non-200 response", extra={"status": resp.status_code}
+                )
     except Exception as exc:
         logger.warning("Gemini API call failed", extra={"error": str(exc)})
     return None
@@ -138,19 +157,28 @@ async def _call_openai_compat(
     }
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(f"{base_url.rstrip('/')}/chat/completions", headers=headers, json=payload)
+            resp = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json=payload,
+            )
             if resp.status_code == 200:
                 choices = resp.json().get("choices") or []
                 if choices:
                     return choices[0].get("message", {}).get("content")
             else:
-                logger.warning("OpenAI-compat LLM non-200", extra={"model": model, "status": resp.status_code})
+                logger.warning(
+                    "OpenAI-compat LLM non-200",
+                    extra={"model": model, "status": resp.status_code},
+                )
     except Exception as exc:
         logger.warning("LLM request failed", extra={"model": model, "error": str(exc)})
     return None
 
 
-async def _call_llama_70b(system_prompt: str, user_prompt: str) -> tuple[str | None, str]:
+async def _call_llama_70b(
+    system_prompt: str, user_prompt: str
+) -> tuple[str | None, str]:
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
         out = await _call_openai_compat(
@@ -221,8 +249,15 @@ def _build_local_questions(
     jd_focus = jd_skills[:4] or ["System Design", "Testing", "Scalability"]
     primary = cv_skills[0]
     secondary = cv_skills[1] if len(cv_skills) > 1 else jd_focus[0]
-    gap_skill = next((s for s in jd_skills if s.lower() not in {c.lower() for c in skills}), jd_focus[0])
-    req_hint = (jd_requirements[0][:110] + "...") if jd_requirements else f"core {target_role} responsibilities"
+    gap_skill = next(
+        (s for s in jd_skills if s.lower() not in {c.lower() for c in skills}),
+        jd_focus[0],
+    )
+    req_hint = (
+        (jd_requirements[0][:110] + "...")
+        if jd_requirements
+        else f"core {target_role} responsibilities"
+    )
     comp_label = target_company or "the target team"
 
     pool = [
@@ -237,10 +272,59 @@ def _build_local_questions(
             ),
             "checkpoints": normalize_checkpoints(
                 [
-                    {"id": "cp_1", "criterion": f"Explains concrete architecture and data flow using {primary}/{secondary}", "keywords": [primary, secondary, "architecture", "api", "service", "database"], "weight": 30},
-                    {"id": "cp_2", "criterion": "Addresses scalability, caching, concurrency, or latency bottlenecks", "keywords": ["scale", "scalability", "cache", "redis", "latency", "async", "queue"], "weight": 25},
-                    {"id": "cp_3", "criterion": "Discusses technical tradeoffs and failure/error handling", "keywords": ["tradeoff", "fallback", "retry", "timeout", "error", "fault"], "weight": 25},
-                    {"id": "cp_4", "criterion": "Covers automated testing, validation, or measurable outcomes", "keywords": ["test", "testing", "pytest", "metric", "latency", "uptime"], "weight": 20},
+                    {
+                        "id": "cp_1",
+                        "criterion": f"Explains concrete architecture and data flow using {primary}/{secondary}",
+                        "keywords": [
+                            primary,
+                            secondary,
+                            "architecture",
+                            "api",
+                            "service",
+                            "database",
+                        ],
+                        "weight": 30,
+                    },
+                    {
+                        "id": "cp_2",
+                        "criterion": "Addresses scalability, caching, concurrency, or latency bottlenecks",
+                        "keywords": [
+                            "scale",
+                            "scalability",
+                            "cache",
+                            "redis",
+                            "latency",
+                            "async",
+                            "queue",
+                        ],
+                        "weight": 25,
+                    },
+                    {
+                        "id": "cp_3",
+                        "criterion": "Discusses technical tradeoffs and failure/error handling",
+                        "keywords": [
+                            "tradeoff",
+                            "fallback",
+                            "retry",
+                            "timeout",
+                            "error",
+                            "fault",
+                        ],
+                        "weight": 25,
+                    },
+                    {
+                        "id": "cp_4",
+                        "criterion": "Covers automated testing, validation, or measurable outcomes",
+                        "keywords": [
+                            "test",
+                            "testing",
+                            "pytest",
+                            "metric",
+                            "latency",
+                            "uptime",
+                        ],
+                        "weight": 20,
+                    },
                 ]
             ),
         },
@@ -255,10 +339,61 @@ def _build_local_questions(
             ),
             "checkpoints": normalize_checkpoints(
                 [
-                    {"id": "cp_1", "criterion": "Outlines systematic reproduction and profiling/telemetry steps", "keywords": ["profile", "profiling", "log", "logs", "trace", "metrics", "reproduce"], "weight": 30},
-                    {"id": "cp_2", "criterion": f"Applies relevant {gap_skill} / {primary} techniques to isolate root cause", "keywords": [gap_skill, primary, "root cause", "bottleneck", "query", "index"], "weight": 30},
-                    {"id": "cp_3", "criterion": "Explains concrete fix and compares alternative solutions", "keywords": ["optimize", "index", "cache", "refactor", "batch", "algorithm"], "weight": 20},
-                    {"id": "cp_4", "criterion": "Verifies resolution with before/after benchmarks and safeguards", "keywords": ["benchmark", "before", "after", "monitor", "alert", "regression", "%", "ms"], "weight": 20},
+                    {
+                        "id": "cp_1",
+                        "criterion": "Outlines systematic reproduction and profiling/telemetry steps",
+                        "keywords": [
+                            "profile",
+                            "profiling",
+                            "log",
+                            "logs",
+                            "trace",
+                            "metrics",
+                            "reproduce",
+                        ],
+                        "weight": 30,
+                    },
+                    {
+                        "id": "cp_2",
+                        "criterion": f"Applies relevant {gap_skill} / {primary} techniques to isolate root cause",
+                        "keywords": [
+                            gap_skill,
+                            primary,
+                            "root cause",
+                            "bottleneck",
+                            "query",
+                            "index",
+                        ],
+                        "weight": 30,
+                    },
+                    {
+                        "id": "cp_3",
+                        "criterion": "Explains concrete fix and compares alternative solutions",
+                        "keywords": [
+                            "optimize",
+                            "index",
+                            "cache",
+                            "refactor",
+                            "batch",
+                            "algorithm",
+                        ],
+                        "weight": 20,
+                    },
+                    {
+                        "id": "cp_4",
+                        "criterion": "Verifies resolution with before/after benchmarks and safeguards",
+                        "keywords": [
+                            "benchmark",
+                            "before",
+                            "after",
+                            "monitor",
+                            "alert",
+                            "regression",
+                            "%",
+                            "ms",
+                        ],
+                        "weight": 20,
+                    },
                 ]
             ),
         },
@@ -273,10 +408,59 @@ def _build_local_questions(
             ),
             "checkpoints": normalize_checkpoints(
                 [
-                    {"id": "cp_1", "criterion": "Clearly frames Situation & Task with project constraints", "keywords": ["project", "team", "deadline", "requirement", "constraint", "context"], "weight": 25},
-                    {"id": "cp_2", "criterion": "Describes concrete individual technical/communication Actions", "keywords": ["designed", "built", "discussed", "aligned", "prioritized", "implemented", "tested"], "weight": 35},
-                    {"id": "cp_3", "criterion": "Explains collaboration and stakeholder alignment", "keywords": ["collaborat", "stakeholder", "teammate", "review", "feedback", "tradeoff"], "weight": 20},
-                    {"id": "cp_4", "criterion": "States measurable final Result and engineering takeaway", "keywords": ["result", "delivered", "shipped", "improved", "reduced", "learned"], "weight": 20},
+                    {
+                        "id": "cp_1",
+                        "criterion": "Clearly frames Situation & Task with project constraints",
+                        "keywords": [
+                            "project",
+                            "team",
+                            "deadline",
+                            "requirement",
+                            "constraint",
+                            "context",
+                        ],
+                        "weight": 25,
+                    },
+                    {
+                        "id": "cp_2",
+                        "criterion": "Describes concrete individual technical/communication Actions",
+                        "keywords": [
+                            "designed",
+                            "built",
+                            "discussed",
+                            "aligned",
+                            "prioritized",
+                            "implemented",
+                            "tested",
+                        ],
+                        "weight": 35,
+                    },
+                    {
+                        "id": "cp_3",
+                        "criterion": "Explains collaboration and stakeholder alignment",
+                        "keywords": [
+                            "collaborat",
+                            "stakeholder",
+                            "teammate",
+                            "review",
+                            "feedback",
+                            "tradeoff",
+                        ],
+                        "weight": 20,
+                    },
+                    {
+                        "id": "cp_4",
+                        "criterion": "States measurable final Result and engineering takeaway",
+                        "keywords": [
+                            "result",
+                            "delivered",
+                            "shipped",
+                            "improved",
+                            "reduced",
+                            "learned",
+                        ],
+                        "weight": 20,
+                    },
                 ]
             ),
         },
@@ -291,10 +475,52 @@ def _build_local_questions(
             ),
             "checkpoints": normalize_checkpoints(
                 [
-                    {"id": "cp_1", "criterion": "Covers authentication/authorization (JWT, OAuth, RBAC) and secret hygiene", "keywords": ["auth", "jwt", "oauth", "token", "permission", "secret", "env"], "weight": 30},
-                    {"id": "cp_2", "criterion": "Addresses strict input validation, size limits, and injection prevention", "keywords": ["validation", "pydantic", "schema", "sanitize", "limit", "rate limit"], "weight": 25},
-                    {"id": "cp_3", "criterion": "Explains graceful degradation, timeouts, and observability", "keywords": ["timeout", "retry", "fallback", "logging", "monitoring", "circuit"], "weight": 25},
-                    {"id": "cp_4", "criterion": "Includes automated CI security/integration test verification", "keywords": ["ci", "test", "pytest", "integration", "staging"], "weight": 20},
+                    {
+                        "id": "cp_1",
+                        "criterion": "Covers authentication/authorization (JWT, OAuth, RBAC) and secret hygiene",
+                        "keywords": [
+                            "auth",
+                            "jwt",
+                            "oauth",
+                            "token",
+                            "permission",
+                            "secret",
+                            "env",
+                        ],
+                        "weight": 30,
+                    },
+                    {
+                        "id": "cp_2",
+                        "criterion": "Addresses strict input validation, size limits, and injection prevention",
+                        "keywords": [
+                            "validation",
+                            "pydantic",
+                            "schema",
+                            "sanitize",
+                            "limit",
+                            "rate limit",
+                        ],
+                        "weight": 25,
+                    },
+                    {
+                        "id": "cp_3",
+                        "criterion": "Explains graceful degradation, timeouts, and observability",
+                        "keywords": [
+                            "timeout",
+                            "retry",
+                            "fallback",
+                            "logging",
+                            "monitoring",
+                            "circuit",
+                        ],
+                        "weight": 25,
+                    },
+                    {
+                        "id": "cp_4",
+                        "criterion": "Includes automated CI security/integration test verification",
+                        "keywords": ["ci", "test", "pytest", "integration", "staging"],
+                        "weight": 20,
+                    },
                 ]
             ),
         },
@@ -309,9 +535,44 @@ def _build_local_questions(
             ),
             "checkpoints": normalize_checkpoints(
                 [
-                    {"id": "cp_1", "criterion": "Connects verified CV strengths directly to target role needs", "keywords": [primary, secondary, "experience", "built", "project"], "weight": 35},
-                    {"id": "cp_2", "criterion": "Outlines realistic 30-60-90 day onboarding and delivery plan", "keywords": ["codebase", "onboarding", "mentor", "ship", "feature", "metrics", "first"], "weight": 35},
-                    {"id": "cp_3", "criterion": f"Shows honest growth plan around {gap_skill} or domain gaps", "keywords": [gap_skill, "learn", "improve", "deepen", "roadmap"], "weight": 30},
+                    {
+                        "id": "cp_1",
+                        "criterion": "Connects verified CV strengths directly to target role needs",
+                        "keywords": [
+                            primary,
+                            secondary,
+                            "experience",
+                            "built",
+                            "project",
+                        ],
+                        "weight": 35,
+                    },
+                    {
+                        "id": "cp_2",
+                        "criterion": "Outlines realistic 30-60-90 day onboarding and delivery plan",
+                        "keywords": [
+                            "codebase",
+                            "onboarding",
+                            "mentor",
+                            "ship",
+                            "feature",
+                            "metrics",
+                            "first",
+                        ],
+                        "weight": 35,
+                    },
+                    {
+                        "id": "cp_3",
+                        "criterion": f"Shows honest growth plan around {gap_skill} or domain gaps",
+                        "keywords": [
+                            gap_skill,
+                            "learn",
+                            "improve",
+                            "deepen",
+                            "roadmap",
+                        ],
+                        "weight": 30,
+                    },
                 ]
             ),
         },
@@ -365,8 +626,12 @@ async def generate_tailored_questions(
         "Behavioral & Culture Alignment",
     ]
     cv_snippet = (cv_text or "")[:3200] or f"Skills: {', '.join(skill_list)}"
-    jd_snippet = (jd_text or "")[:2400] or f"Target role: {target_role} at {target_company}"
-    avoid_block = f"\nAvoid repeating: {previous_questions[-4:]}" if previous_questions else ""
+    jd_snippet = (jd_text or "")[
+        :2400
+    ] or f"Target role: {target_role} at {target_company}"
+    avoid_block = (
+        f"\nAvoid repeating: {previous_questions[-4:]}" if previous_questions else ""
+    )
 
     prompt = f"""You are a principal technical interviewer hiring for {target_company or 'a tech company'} ({target_role}).
 Generate {num_questions} tailored interview questions aligned to BOTH the candidate's CV and the Target Job Description (focus stage: {stage}).
@@ -409,11 +674,17 @@ Return STRICT JSON ONLY:
     if gem_raw:
         try:
             data = _extract_json_block(gem_raw)
-            if isinstance(data, dict) and isinstance(data.get("questions"), list) and data["questions"]:
+            if (
+                isinstance(data, dict)
+                and isinstance(data.get("questions"), list)
+                and data["questions"]
+            ):
                 parsed_questions = data["questions"]
                 engine_used = "gemini-2.5-flash"
         except Exception as exc:
-            logger.warning("Gemini question JSON parse failed", extra={"error": str(exc)})
+            logger.warning(
+                "Gemini question JSON parse failed", extra={"error": str(exc)}
+            )
 
     if parsed_questions is None:
         llama_raw, llama_name = await _call_llama_70b(
@@ -423,11 +694,18 @@ Return STRICT JSON ONLY:
         if llama_raw:
             try:
                 data = _extract_json_block(llama_raw)
-                if isinstance(data, dict) and isinstance(data.get("questions"), list) and data["questions"]:
+                if (
+                    isinstance(data, dict)
+                    and isinstance(data.get("questions"), list)
+                    and data["questions"]
+                ):
                     parsed_questions = data["questions"]
                     engine_used = llama_name
             except Exception as exc:
-                logger.warning("Llama 3.3 70B question JSON parse failed", extra={"error": str(exc)})
+                logger.warning(
+                    "Llama 3.3 70B question JSON parse failed",
+                    extra={"error": str(exc)},
+                )
 
     if parsed_questions is not None:
         normalized: list[dict[str, Any]] = []
@@ -440,7 +718,10 @@ Return STRICT JSON ONLY:
                 raw_rubric.get("key_concepts"),
             )
             concepts = list(
-                dict.fromkeys([kw for cp in cps for kw in cp.get("keywords", [])][:6] + list(raw_rubric.get("key_concepts") or []))
+                dict.fromkeys(
+                    [kw for cp in cps for kw in cp.get("keywords", [])][:6]
+                    + list(raw_rubric.get("key_concepts") or [])
+                )
             )[:6]
             normalized.append(
                 {
@@ -452,9 +733,11 @@ Return STRICT JSON ONLY:
                     "checkpoints": cps,
                     "rubric": {
                         "key_concepts": concepts,
-                        "expected_depth": raw_rubric.get("expected_depth") or f"Covers {len(cps)} rubric checkpoints weighted to 100%.",
+                        "expected_depth": raw_rubric.get("expected_depth")
+                        or f"Covers {len(cps)} rubric checkpoints weighted to 100%.",
                         "ideal_answer_points": [cp["criterion"] for cp in cps],
-                        "evaluation_criteria": raw_rubric.get("evaluation_criteria") or "Weighted checkpoint evaluation.",
+                        "evaluation_criteria": raw_rubric.get("evaluation_criteria")
+                        or "Weighted checkpoint evaluation.",
                         "checkpoints": cps,
                     },
                 }
@@ -477,13 +760,19 @@ Return STRICT JSON ONLY:
     )
 
 
-def compute_camera_telemetry_summary(telemetry: dict[str, Any] | None) -> dict[str, Any] | None:
+def compute_camera_telemetry_summary(
+    telemetry: dict[str, Any] | None
+) -> dict[str, Any] | None:
     """Compute camera integrity & delivery summary strictly SEPARATE from technical score."""
     if not telemetry or int(telemetry.get("frames_analyzed") or 0) <= 0:
         return None
     eye = round(max(0.0, min(100.0, float(telemetry.get("eye_contact_pct") or 0.0))), 1)
-    head = round(max(0.0, min(100.0, float(telemetry.get("head_stability_pct") or 0.0))), 1)
-    pres = round(max(0.0, min(100.0, float(telemetry.get("face_presence_pct") or 0.0))), 1)
+    head = round(
+        max(0.0, min(100.0, float(telemetry.get("head_stability_pct") or 0.0))), 1
+    )
+    pres = round(
+        max(0.0, min(100.0, float(telemetry.get("face_presence_pct") or 0.0))), 1
+    )
     delivery = round(0.45 * eye + 0.30 * head + 0.25 * pres, 1)
     return {
         "delivery_score": delivery,
@@ -491,7 +780,9 @@ def compute_camera_telemetry_summary(telemetry: dict[str, Any] | None) -> dict[s
         "head_stability_pct": head,
         "face_presence_pct": pres,
         "frames_analyzed": int(telemetry.get("frames_analyzed") or 0),
-        "integrity_status": "Verified Camera Presence" if pres >= 65 else "Low Face Visibility",
+        "integrity_status": (
+            "Verified Camera Presence" if pres >= 65 else "Low Face Visibility"
+        ),
     }
 
 
@@ -521,16 +812,38 @@ def _evaluate_checkpoints_offline(
     substantive_bonus = min(0.15, len(ans_words) / 350.0)
     for cp in checkpoints:
         crit_tokens = {
-            w for w in re.findall(r"[a-z0-9]+", cp["criterion"].lower())
-            if len(w) > 3 and w not in {"with", "that", "this", "from", "using", "explains", "discusses", "covers", "addresses"}
+            w
+            for w in re.findall(r"[a-z0-9]+", cp["criterion"].lower())
+            if len(w) > 3
+            and w
+            not in {
+                "with",
+                "that",
+                "this",
+                "from",
+                "using",
+                "explains",
+                "discusses",
+                "covers",
+                "addresses",
+            }
         }
         kws = [k.lower() for k in cp.get("keywords", []) if k]
-        kw_hits = sum(1 for k in kws if (k in ans_lower or k[:5] in ans_lower)) if kws else 0
+        kw_hits = (
+            sum(1 for k in kws if (k in ans_lower or k[:5] in ans_lower)) if kws else 0
+        )
         kw_ratio = (kw_hits / len(kws)) if kws else 0.0
-        crit_hits = sum(1 for t in crit_tokens if (t in ans_lower or t[:5] in ans_lower))
+        crit_hits = sum(
+            1 for t in crit_tokens if (t in ans_lower or t[:5] in ans_lower)
+        )
         crit_ratio = (crit_hits / max(1, len(crit_tokens))) if crit_tokens else 0.0
 
-        raw_cov = min(1.0, (0.72 * kw_ratio) + (0.28 * crit_ratio) + (substantive_bonus if (kw_hits > 0 or crit_hits > 0) else 0.0))
+        raw_cov = min(
+            1.0,
+            (0.72 * kw_ratio)
+            + (0.28 * crit_ratio)
+            + (substantive_bonus if (kw_hits > 0 or crit_hits > 0) else 0.0),
+        )
         if raw_cov >= 0.58 or kw_hits >= 2:
             cov = 1.0
             status = "covered"
@@ -587,7 +900,10 @@ async def grade_answer_against_rubric(
     word_count = len(words)
 
     if word_count >= 4:
-        cp_spec = [{"id": c["id"], "criterion": c["criterion"], "weight": c["weight"]} for c in norm_cps]
+        cp_spec = [
+            {"id": c["id"], "criterion": c["criterion"], "weight": c["weight"]}
+            for c in norm_cps
+        ]
         grading_prompt = f"""You are a strict technical interview grader.
 Evaluate the candidate's answer strictly against EACH atomic rubric checkpoint below.
 For each checkpoint, score `coverage` as ONLY 0.0 (not covered), 0.5 (partially covered), or 1.0 (clearly covered).
@@ -622,33 +938,45 @@ Return STRICT JSON ONLY:
         if qwen_raw:
             try:
                 parsed = _extract_json_block(qwen_raw)
-                if isinstance(parsed, dict) and isinstance(parsed.get("checkpoint_scores"), list):
+                if isinstance(parsed, dict) and isinstance(
+                    parsed.get("checkpoint_scores"), list
+                ):
                     llm_parsed = parsed
                     engine_used = qwen_name
             except Exception as exc:
-                logger.warning("Qwen checkpoint JSON parse failed", extra={"error": str(exc)})
+                logger.warning(
+                    "Qwen checkpoint JSON parse failed", extra={"error": str(exc)}
+                )
 
         if llm_parsed is None:
             llama_raw, llama_name = await _call_llama_70b(sys_prompt, grading_prompt)
             if llama_raw:
                 try:
                     parsed = _extract_json_block(llama_raw)
-                    if isinstance(parsed, dict) and isinstance(parsed.get("checkpoint_scores"), list):
+                    if isinstance(parsed, dict) and isinstance(
+                        parsed.get("checkpoint_scores"), list
+                    ):
                         llm_parsed = parsed
                         engine_used = llama_name
                 except Exception as exc:
-                    logger.warning("Llama checkpoint JSON parse failed", extra={"error": str(exc)})
+                    logger.warning(
+                        "Llama checkpoint JSON parse failed", extra={"error": str(exc)}
+                    )
 
         if llm_parsed is None:
             gem_raw = await _call_gemini(grading_prompt, model="gemini-2.5-flash")
             if gem_raw:
                 try:
                     parsed = _extract_json_block(gem_raw)
-                    if isinstance(parsed, dict) and isinstance(parsed.get("checkpoint_scores"), list):
+                    if isinstance(parsed, dict) and isinstance(
+                        parsed.get("checkpoint_scores"), list
+                    ):
                         llm_parsed = parsed
                         engine_used = "gemini-2.5-flash"
                 except Exception as exc:
-                    logger.warning("Gemini checkpoint JSON parse failed", extra={"error": str(exc)})
+                    logger.warning(
+                        "Gemini checkpoint JSON parse failed", extra={"error": str(exc)}
+                    )
 
         if llm_parsed is not None:
             score_map = {
@@ -661,7 +989,11 @@ Return STRICT JSON ONLY:
                 entry = score_map.get(cp["id"], {})
                 raw_c = float(entry.get("coverage", 0.0))
                 cov = 1.0 if raw_c >= 0.75 else (0.5 if raw_c >= 0.35 else 0.0)
-                status = "covered" if cov == 1.0 else ("partial" if cov == 0.5 else "missing")
+                status = (
+                    "covered"
+                    if cov == 1.0
+                    else ("partial" if cov == 0.5 else "missing")
+                )
                 built_results.append(
                     {
                         "id": cp["id"],
@@ -675,37 +1007,76 @@ Return STRICT JSON ONLY:
                 )
             checkpoint_results = built_results
             communication_score = round(
-                max(0.0, min(100.0, float(llm_parsed.get("communication_score", 70.0)))), 1
+                max(
+                    0.0, min(100.0, float(llm_parsed.get("communication_score", 70.0)))
+                ),
+                1,
             )
-            feedback_covered = [str(x) for x in llm_parsed.get("covered_points", []) if str(x).strip()]
-            feedback_missing = [str(x) for x in llm_parsed.get("missing_points", []) if str(x).strip()]
+            feedback_covered = [
+                str(x) for x in llm_parsed.get("covered_points", []) if str(x).strip()
+            ]
+            feedback_missing = [
+                str(x) for x in llm_parsed.get("missing_points", []) if str(x).strip()
+            ]
             improvement_advice = str(llm_parsed.get("improvement_advice") or "").strip()
 
     if checkpoint_results is None:
         checkpoint_results, engine_used = _evaluate_checkpoints_offline(ans, norm_cps)
         depth_pct = min(100.0, (word_count / 70.0) * 100.0)
-        fillers = len(re.findall(r"\b(?:uh|um|basically|actually|so yeah)\b", ans.lower()))
-        communication_score = round(max(15.0, min(95.0, 42.0 + 0.53 * depth_pct - fillers * 3.0)), 1) if word_count >= 4 else 15.0
+        fillers = len(
+            re.findall(r"\b(?:uh|um|basically|actually|so yeah)\b", ans.lower())
+        )
+        communication_score = (
+            round(max(15.0, min(95.0, 42.0 + 0.53 * depth_pct - fillers * 3.0)), 1)
+            if word_count >= 4
+            else 15.0
+        )
 
     # Deterministic technical score (0-100%) strictly from checkpoint weights!
     technical_score = round(
-        max(0.0, min(100.0, sum(item["weight"] * item["coverage"] for item in checkpoint_results))),
+        max(
+            0.0,
+            min(
+                100.0,
+                sum(item["weight"] * item["coverage"] for item in checkpoint_results),
+            ),
+        ),
         1,
     )
     classification = classify_score(technical_score)
     rubric_coverage_pct = technical_score
 
     if not feedback_covered:
-        feedback_covered = [item["criterion"] for item in checkpoint_results if item["coverage"] >= 0.5]
+        feedback_covered = [
+            item["criterion"] for item in checkpoint_results if item["coverage"] >= 0.5
+        ]
     if not feedback_missing:
-        feedback_missing = [item["criterion"] for item in checkpoint_results if item["coverage"] < 1.0]
+        feedback_missing = [
+            item["criterion"] for item in checkpoint_results if item["coverage"] < 1.0
+        ]
 
     # Concept-level pills (matched vs missing)
     matched_concepts = [c for c in (key_concepts or []) if c.lower() in ans.lower()]
     missing_concepts = [c for c in (key_concepts or []) if c.lower() not in ans.lower()]
     if not matched_concepts and not missing_concepts:
-        matched_concepts = [item["criterion"].split()[0] if len(item["criterion"]) > 40 else item["criterion"] for item in checkpoint_results if item["coverage"] >= 0.5]
-        missing_concepts = [item["criterion"].split()[0] if len(item["criterion"]) > 40 else item["criterion"] for item in checkpoint_results if item["coverage"] < 0.5]
+        matched_concepts = [
+            (
+                item["criterion"].split()[0]
+                if len(item["criterion"]) > 40
+                else item["criterion"]
+            )
+            for item in checkpoint_results
+            if item["coverage"] >= 0.5
+        ]
+        missing_concepts = [
+            (
+                item["criterion"].split()[0]
+                if len(item["criterion"]) > 40
+                else item["criterion"]
+            )
+            for item in checkpoint_results
+            if item["coverage"] < 0.5
+        ]
 
     if not improvement_advice:
         if word_count < 4:
@@ -713,20 +1084,27 @@ Return STRICT JSON ONLY:
         else:
             parts = []
             if feedback_covered:
-                parts.append(f"Covered {len(feedback_covered)}/{len(checkpoint_results)} rubric checkpoints.")
+                parts.append(
+                    f"Covered {len(feedback_covered)}/{len(checkpoint_results)} rubric checkpoints."
+                )
             if feedback_missing:
-                parts.append(f"To improve your score, directly address: {feedback_missing[0]}.")
+                parts.append(
+                    f"To improve your score, directly address: {feedback_missing[0]}."
+                )
             if word_count < 35:
-                parts.append("Add specific implementation steps, tradeoffs, and measurable impact.")
-            improvement_advice = " ".join(parts) or "Clear, well-structured answer aligned to the rubric."
+                parts.append(
+                    "Add specific implementation steps, tradeoffs, and measurable impact."
+                )
+            improvement_advice = (
+                " ".join(parts)
+                or "Clear, well-structured answer aligned to the rubric."
+            )
 
     biometric_score = camera_summary["delivery_score"] if camera_summary else None
     hiring_rec = (
         "Strong Hire"
         if technical_score >= 75
-        else "Proceed / Follow-up"
-        if technical_score >= 40
-        else "Needs Preparation"
+        else "Proceed / Follow-up" if technical_score >= 40 else "Needs Preparation"
     )
 
     return {

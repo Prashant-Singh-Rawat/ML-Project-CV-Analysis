@@ -22,13 +22,16 @@ _model = None  # Lazy-loaded singleton
 _model_ok = None  # None=untried, True=loaded, False=failed permanently
 _model_lock = threading.Lock()
 
+
 def detect_language(text: str) -> str:
     """Detects the language of the given text."""
     try:
         from langdetect import detect
+
         return detect(text)
     except Exception:
         return "en"
+
 
 def translate_skills(skills: list, target_lang: str = "en") -> list:
     """Translation fallback for skills if semantic match is insufficient or for central processing."""
@@ -36,7 +39,8 @@ def translate_skills(skills: list, target_lang: str = "en") -> list:
         return skills
     try:
         from deep_translator import GoogleTranslator
-        translator = GoogleTranslator(source='auto', target=target_lang)
+
+        translator = GoogleTranslator(source="auto", target=target_lang)
         # Deep-translator can handle lists of texts in some versions, but list comprehension is safer
         translated = []
         for s in skills:
@@ -248,24 +252,31 @@ def semantic_experience_match(
     candidate_bullets: list, job_requirements: list, similarity_threshold: float = 0.50
 ) -> dict:
     """
-    Calculates semantic similarity between candidate experience bullet points 
+    Calculates semantic similarity between candidate experience bullet points
     and specific job requirements using Sentence Transformers.
     """
     if not job_requirements:
         return {"match_score": 100.0, "details": [], "engine": "none"}
     if not candidate_bullets:
         return {
-            "match_score": 0.0, 
-            "details": [{"requirement": req, "best_bullet": None, "score": 0.0} for req in job_requirements],
-            "engine": "none"
+            "match_score": 0.0,
+            "details": [
+                {"requirement": req, "best_bullet": None, "score": 0.0}
+                for req in job_requirements
+            ],
+            "engine": "none",
         }
 
     model = _get_model()
     if model is None:
-        return {"error": "BERT model unavailable for experience matching", "engine": "keyword"}
+        return {
+            "error": "BERT model unavailable for experience matching",
+            "engine": "keyword",
+        }
 
     try:
         from sentence_transformers import util
+
         cand_emb = model.encode(candidate_bullets, convert_to_tensor=True)
         req_emb = model.encode(job_requirements, convert_to_tensor=True)
         cos = util.cos_sim(req_emb, cand_emb)
@@ -279,23 +290,27 @@ def semantic_experience_match(
             best_score = float(scores[best_idx])
             best_bullet = candidate_bullets[best_idx]
 
-            details.append({
-                "requirement": req,
-                "best_bullet": best_bullet if best_score >= similarity_threshold else None,
-                "score": round(best_score * 100, 1),
-                "matched": best_score >= similarity_threshold
-            })
-            
+            details.append(
+                {
+                    "requirement": req,
+                    "best_bullet": (
+                        best_bullet if best_score >= similarity_threshold else None
+                    ),
+                    "score": round(best_score * 100, 1),
+                    "matched": best_score >= similarity_threshold,
+                }
+            )
+
             # Add to total score if matched, otherwise add partial credit
             total_score += best_score if best_score > 0 else 0
 
         # Calculate average alignment score across all requirements
         avg_score = (total_score / len(job_requirements)) * 100
-        
+
         return {
             "match_score": round(min(100.0, avg_score), 2),
             "details": details,
-            "engine": "bert"
+            "engine": "bert",
         }
     except Exception as exc:
         logger.error(f"[BERT] Experience inference failed: {exc}")
@@ -303,20 +318,103 @@ def semantic_experience_match(
 
 
 _SKILL_SYNONYMS: dict[str, set[str]] = {
-    "rest apis": {"fastapi", "flask", "django", "express", "spring boot", "backend", "api", "microservices"},
-    "backend development": {"fastapi", "flask", "django", "node.js", "express", "spring boot", "python", "java", "go", "rest apis"},
-    "frontend": {"react", "next.js", "vue.js", "angular", "typescript", "javascript", "html", "css", "web development"},
-    "web development": {"react", "html", "css", "javascript", "typescript", "node.js", "next.js", "django", "flask"},
-    "cloud": {"aws", "azure", "gcp", "cloud computing", "docker", "kubernetes", "terraform"},
+    "rest apis": {
+        "fastapi",
+        "flask",
+        "django",
+        "express",
+        "spring boot",
+        "backend",
+        "api",
+        "microservices",
+    },
+    "backend development": {
+        "fastapi",
+        "flask",
+        "django",
+        "node.js",
+        "express",
+        "spring boot",
+        "python",
+        "java",
+        "go",
+        "rest apis",
+    },
+    "frontend": {
+        "react",
+        "next.js",
+        "vue.js",
+        "angular",
+        "typescript",
+        "javascript",
+        "html",
+        "css",
+        "web development",
+    },
+    "web development": {
+        "react",
+        "html",
+        "css",
+        "javascript",
+        "typescript",
+        "node.js",
+        "next.js",
+        "django",
+        "flask",
+    },
+    "cloud": {
+        "aws",
+        "azure",
+        "gcp",
+        "cloud computing",
+        "docker",
+        "kubernetes",
+        "terraform",
+    },
     "cloud computing": {"aws", "azure", "gcp", "cloud", "docker", "kubernetes"},
     "sql": {"postgresql", "mysql", "sqlite", "databases", "database", "tsql"},
-    "machine learning": {"scikit-learn", "pytorch", "tensorflow", "deep learning", "nlp", "ml", "randomforest"},
-    "deep learning": {"pytorch", "tensorflow", "neural networks", "cnn", "transformers", "llms"},
-    "llms": {"nlp", "transformers", "rag", "prompt engineering", "deep learning", "langchain"},
+    "machine learning": {
+        "scikit-learn",
+        "pytorch",
+        "tensorflow",
+        "deep learning",
+        "nlp",
+        "ml",
+        "randomforest",
+    },
+    "deep learning": {
+        "pytorch",
+        "tensorflow",
+        "neural networks",
+        "cnn",
+        "transformers",
+        "llms",
+    },
+    "llms": {
+        "nlp",
+        "transformers",
+        "rag",
+        "prompt engineering",
+        "deep learning",
+        "langchain",
+    },
     "ci/cd": {"github actions", "jenkins", "devops", "gitlab"},
     "kubernetes": {"k8s", "helm", "container orchestration"},
-    "system design": {"scalability", "distributed systems", "microservices", "caching", "redis", "kafka", "software design"},
-    "software design": {"system design", "oop", "clean architecture", "design patterns"},
+    "system design": {
+        "scalability",
+        "distributed systems",
+        "microservices",
+        "caching",
+        "redis",
+        "kafka",
+        "software design",
+    },
+    "software design": {
+        "system design",
+        "oop",
+        "clean architecture",
+        "design patterns",
+    },
     "testing": {"unit testing", "pytest", "vitest", "jest", "playwright", "qa"},
 }
 
@@ -359,11 +457,15 @@ def semantic_jd_match(
       Stage 2: Requirement-level semantic reranking against CV sentences
     Returns deterministic alignment metrics cleanly even offline.
     """
-    cand_set = {s.lower(): s for s in candidate_skills if isinstance(s, str) and s.strip()}
+    cand_set = {
+        s.lower(): s for s in candidate_skills if isinstance(s, str) and s.strip()
+    }
     cv_lower = (cv_text or "").lower()
 
     # Stage 1: Skill matching with BERT first, augmented by ontology synonyms
-    base_match = semantic_skill_match(candidate_skills, required_skills, similarity_threshold=0.55)
+    base_match = semantic_skill_match(
+        candidate_skills, required_skills, similarity_threshold=0.55
+    )
     matched: list[str] = []
     missing: list[str] = []
     match_details: list[dict] = []
@@ -379,7 +481,9 @@ def semantic_jd_match(
             # Ontology synonym or direct text boundary check
             syns = _SKILL_SYNONYMS.get(req_l, set())
             matched_syn = next((cand_set[s] for s in syns if s in cand_set), None)
-            if not matched_syn and re.search(r"(?<![a-z0-9])" + re.escape(req_l) + r"(?![a-z0-9])", cv_lower):
+            if not matched_syn and re.search(
+                r"(?<![a-z0-9])" + re.escape(req_l) + r"(?![a-z0-9])", cv_lower
+            ):
                 matched_syn = req
             if matched_syn:
                 is_matched = True
@@ -404,9 +508,7 @@ def semantic_jd_match(
 
     # Stage 2: Requirement-level evidence matching against CV clauses
     cv_sentences = [
-        s.strip()
-        for s in re.split(r"[\n.;]+", cv_text or "")
-        if len(s.strip()) >= 16
+        s.strip() for s in re.split(r"[\n.;]+", cv_text or "") if len(s.strip()) >= 16
     ][:45]
     reqs = [r.strip() for r in (jd_requirements or []) if r and r.strip()][:8]
     if not reqs and jd_text:
@@ -420,10 +522,14 @@ def semantic_jd_match(
     experience_alignment_pct = skill_match_pct
 
     if reqs and cv_sentences:
-        bert_res = semantic_experience_match(cv_sentences, reqs, similarity_threshold=0.45)
+        bert_res = semantic_experience_match(
+            cv_sentences, reqs, similarity_threshold=0.45
+        )
         if "details" in bert_res and bert_res.get("engine") == "bert":
             req_matches = bert_res["details"]
-            experience_alignment_pct = round(float(bert_res.get("match_score", skill_match_pct)), 1)
+            experience_alignment_pct = round(
+                float(bert_res.get("match_score", skill_match_pct)), 1
+            )
             engine_name = "hybrid-bert-reranker"
         else:
             sim_mat = _semantic_tfidf_similarity(reqs, cv_sentences)
@@ -433,14 +539,22 @@ def semantic_jd_match(
                 best_j = int(np.argmax(row)) if len(row) else 0
                 raw_sim = float(row[best_j]) if len(row) else 0.0
                 # Boost slightly when overlapping skill tokens exist
-                r_skills = {s.lower() for s in required_skills if s.lower() in r.lower()}
-                matched_here = len([s for s in r_skills if s in cand_set or s in cv_lower])
-                skill_bonus = 0.30 * (matched_here / max(1, len(r_skills))) if r_skills else 0.0
+                r_skills = {
+                    s.lower() for s in required_skills if s.lower() in r.lower()
+                }
+                matched_here = len(
+                    [s for s in r_skills if s in cand_set or s in cv_lower]
+                )
+                skill_bonus = (
+                    0.30 * (matched_here / max(1, len(r_skills))) if r_skills else 0.0
+                )
                 combined = min(1.0, raw_sim * 1.35 + skill_bonus)
                 req_matches.append(
                     {
                         "requirement": r,
-                        "best_bullet": cv_sentences[best_j] if combined >= 0.30 else None,
+                        "best_bullet": (
+                            cv_sentences[best_j] if combined >= 0.30 else None
+                        ),
                         "score": round(combined * 100.0, 1),
                         "matched": combined >= 0.32,
                     }
@@ -460,7 +574,6 @@ def semantic_jd_match(
         "requirement_matches": req_matches,
         "engine": engine_name,
     }
-
 
 
 if __name__ == "__main__":

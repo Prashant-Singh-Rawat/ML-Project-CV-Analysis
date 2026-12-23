@@ -19,7 +19,9 @@ def _purge_expired(now: float | None = None) -> None:
     expired_states = [k for k, exp in _oauth_states.items() if exp <= now]
     for k in expired_states:
         _oauth_states.pop(k, None)
-    expired_codes = [k for k, payload in _auth_codes.items() if payload["expires_at"] <= now]
+    expired_codes = [
+        k for k, payload in _auth_codes.items() if payload["expires_at"] <= now
+    ]
     for k in expired_codes:
         _auth_codes.pop(k, None)
 

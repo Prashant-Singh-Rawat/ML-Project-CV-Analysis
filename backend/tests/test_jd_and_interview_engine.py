@@ -13,9 +13,13 @@ from fastapi.testclient import TestClient
 
 from main import app
 from ml_pipeline.semantic_matcher import semantic_jd_match
-from services.interview_engine import classify_score, grade_answer_against_rubric, normalize_checkpoints
+from services.interview_engine import (
+    classify_score,
+    grade_answer_against_rubric,
+    normalize_checkpoints,
+)
 from services.jd_fetcher import fetch_company_jd
-from utils.cv_parser import extract_text_from_docx, extract_text_from_file
+from utils.cv_parser import extract_text_from_file
 
 
 def _make_sample_docx(text: str) -> bytes:
@@ -46,7 +50,11 @@ def test_docx_extraction_and_analyze_endpoint():
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
         },
-        data={"target_company": "Google", "target_role": "Backend Engineer", "cgpa": "8.7"},
+        data={
+            "target_company": "Google",
+            "target_role": "Backend Engineer",
+            "cgpa": "8.7",
+        },
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -54,7 +62,10 @@ def test_docx_extraction_and_analyze_endpoint():
     assert body["jd_context"]["jd_title"]
     assert body["comparison_metrics"]["industry_avg"] == 72.0
     assert body["comparison_metrics"]["top_candidate"] == 92.0
-    assert isinstance(body["score_explanation"], list) and len(body["score_explanation"]) >= 2
+    assert (
+        isinstance(body["score_explanation"], list)
+        and len(body["score_explanation"]) >= 2
+    )
 
 
 def test_semantic_jd_match_and_fallback_jd():
@@ -80,9 +91,24 @@ def test_semantic_jd_match_and_fallback_jd():
 def test_atomic_checkpoints_sum_to_100_and_camera_kept_separate():
     cps = normalize_checkpoints(
         [
-            {"id": "a", "criterion": "Explains API design and architecture", "keywords": ["api", "architecture"], "weight": 3},
-            {"id": "b", "criterion": "Explains database indexing and SQL caching", "keywords": ["sql", "index", "cache"], "weight": 4},
-            {"id": "c", "criterion": "Covers automated unit testing and monitoring", "keywords": ["test", "pytest", "monitor"], "weight": 3},
+            {
+                "id": "a",
+                "criterion": "Explains API design and architecture",
+                "keywords": ["api", "architecture"],
+                "weight": 3,
+            },
+            {
+                "id": "b",
+                "criterion": "Explains database indexing and SQL caching",
+                "keywords": ["sql", "index", "cache"],
+                "weight": 4,
+            },
+            {
+                "id": "c",
+                "criterion": "Covers automated unit testing and monitoring",
+                "keywords": ["test", "pytest", "monitor"],
+                "weight": 3,
+            },
         ]
     )
     assert sum(c["weight"] for c in cps) == 100
@@ -100,14 +126,21 @@ def test_atomic_checkpoints_sum_to_100_and_camera_kept_separate():
         "backed by pytest unit testing and production latency monitoring dashboards."
     )
     r_no_cam = asyncio.run(
-        grade_answer_against_rubric(question="Q1", user_answer=strong_ans, checkpoints=cps, telemetry=None)
+        grade_answer_against_rubric(
+            question="Q1", user_answer=strong_ans, checkpoints=cps, telemetry=None
+        )
     )
     r_low_cam = asyncio.run(
         grade_answer_against_rubric(
             question="Q1",
             user_answer=strong_ans,
             checkpoints=cps,
-            telemetry={"eye_contact_pct": 12, "head_stability_pct": 15, "face_presence_pct": 20, "frames_analyzed": 50},
+            telemetry={
+                "eye_contact_pct": 12,
+                "head_stability_pct": 15,
+                "face_presence_pct": 20,
+                "frames_analyzed": 50,
+            },
         )
     )
     assert r_no_cam["technical_score"] == r_low_cam["technical_score"] == 100.0
@@ -115,7 +148,9 @@ def test_atomic_checkpoints_sum_to_100_and_camera_kept_separate():
     assert r_low_cam["camera_monitoring"]["delivery_score"] < 20.0
 
     weak = asyncio.run(
-        grade_answer_against_rubric(question="Q1", user_answer="I do not know", checkpoints=cps)
+        grade_answer_against_rubric(
+            question="Q1", user_answer="I do not know", checkpoints=cps
+        )
     )
     assert weak["technical_score"] == 0.0
     assert weak["classification"] == "Incorrect"
@@ -151,11 +186,18 @@ def test_company_search_and_dynamic_position_discovery():
     assert len(pos_body["positions"]) >= 1
     first_pos = pos_body["positions"][0]
     assert "title" in first_pos and "match_pct" in first_pos
-    assert isinstance(first_pos.get("interview_rounds"), list) and len(first_pos["interview_rounds"]) >= 2
+    assert (
+        isinstance(first_pos.get("interview_rounds"), list)
+        and len(first_pos["interview_rounds"]) >= 2
+    )
 
     r_feat_pos = client.get(
         "/features/positions",
-        params={"company": "Atlassian", "q": "Frontend", "cv_text": "React TypeScript CSS"},
+        params={
+            "company": "Atlassian",
+            "q": "Frontend",
+            "cv_text": "React TypeScript CSS",
+        },
     )
     assert r_feat_pos.status_code == 200
     assert len(r_feat_pos.json()["positions"]) >= 1

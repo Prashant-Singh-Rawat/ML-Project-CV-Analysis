@@ -116,7 +116,9 @@ def extract_jd_skills(jd_text: str, extra_skills: list[str] | None = None) -> li
 
     for skill in EXTENDED_SKILLS:
         s_clean = re.sub(r"[./\-]+", " ", skill.lower()).strip()
-        if re.search(r"(?<![a-z0-9])" + re.escape(s_clean) + r"(?![a-z0-9])", normalized):
+        if re.search(
+            r"(?<![a-z0-9])" + re.escape(s_clean) + r"(?![a-z0-9])", normalized
+        ):
             if skill.lower() not in seen:
                 seen.add(skill.lower())
                 found.append(skill)
@@ -143,7 +145,11 @@ def extract_jd_requirements(jd_text: str, max_items: int = 8) -> list[str]:
                 if len(reqs) >= max_items:
                     break
     if not reqs:
-        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", jd_text) if 25 <= len(s.strip()) <= 260]
+        sentences = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+", jd_text)
+            if 25 <= len(s.strip()) <= 260
+        ]
         reqs = sentences[:max_items]
     return reqs
 
@@ -151,11 +157,48 @@ def extract_jd_requirements(jd_text: str, max_items: int = 8) -> list[str]:
 def _infer_rounds_locally(role_title: str, jd_text: str) -> list[str]:
     combined = f"{role_title} {jd_text}".lower()
     rounds = []
-    if any(k in combined for k in ("algorithm", "data structure", "coding", "software", "intern", "sde", "backend", "frontend")):
+    if any(
+        k in combined
+        for k in (
+            "algorithm",
+            "data structure",
+            "coding",
+            "software",
+            "intern",
+            "sde",
+            "backend",
+            "frontend",
+        )
+    ):
         rounds.append("Coding & DSA / Problem Solving")
-    if any(k in combined for k in ("distributed", "scalab", "architecture", "system design", "microservice", "senior", "staff", "backend")):
+    if any(
+        k in combined
+        for k in (
+            "distributed",
+            "scalab",
+            "architecture",
+            "system design",
+            "microservice",
+            "senior",
+            "staff",
+            "backend",
+        )
+    ):
         rounds.append("System Design & Architecture")
-    if any(k in combined for k in ("react", "typescript", "python", "fastapi", "pytorch", "sql", "kubernetes", "ml", "frontend")):
+    if any(
+        k in combined
+        for k in (
+            "react",
+            "typescript",
+            "python",
+            "fastapi",
+            "pytorch",
+            "sql",
+            "kubernetes",
+            "ml",
+            "frontend",
+        )
+    ):
         rounds.append("Stack & Framework Internals")
     rounds.append("CV Project Deep-Dive")
     rounds.append("Behavioral & Culture Alignment")
@@ -173,7 +216,11 @@ async def extract_structured_jd_requirements(
     key_responsibilities, and expected interview_rounds. Falls back deterministically offline.
     """
     gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    if gemini_key and jd_text.strip() and os.getenv("TESTING", "").lower() not in ("true", "1"):
+    if (
+        gemini_key
+        and jd_text.strip()
+        and os.getenv("TESTING", "").lower() not in ("true", "1")
+    ):
         cache_key = f"jd_struct::{hash(jd_text[:1800])}"
         cached = cache_get("jd_struct", cache_key)
         if isinstance(cached, dict):
@@ -204,27 +251,46 @@ Job Description:
                     url,
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.15, "responseMimeType": "application/json"},
+                        "generationConfig": {
+                            "temperature": 0.15,
+                            "responseMimeType": "application/json",
+                        },
                     },
                 )
                 if resp.status_code == 200:
                     candidates = resp.json().get("candidates") or []
                     if candidates:
-                        raw_txt = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                        raw_txt = (
+                            candidates[0]
+                            .get("content", {})
+                            .get("parts", [{}])[0]
+                            .get("text", "")
+                        )
                         parsed = json.loads(raw_txt.strip())
                         validated = ExtractedJDRequirements(**parsed)
                         if validated.required_skills or validated.key_responsibilities:
-                            cache_set("jd_struct", cache_key, validated.model_dump(), ttl_seconds=3600)
+                            cache_set(
+                                "jd_struct",
+                                cache_key,
+                                validated.model_dump(),
+                                ttl_seconds=3600,
+                            )
                             return validated
         except Exception as exc:
-            logger.info("Gemini structured JD extraction fallback", extra={"error": str(exc)})
+            logger.info(
+                "Gemini structured JD extraction fallback", extra={"error": str(exc)}
+            )
 
     skills = extract_jd_skills(jd_text)
     comp_skills = list(COMPANY_REQUIREMENTS.get(company, {}).get("required_skills", []))
     req_skills = list(dict.fromkeys(skills or comp_skills))[:10]
     resps = extract_jd_requirements(jd_text)
     rounds = _infer_rounds_locally(role, jd_text)
-    exp_lvl = "Intern / Entry" if "intern" in role.lower() else "Senior" if "senior" in role.lower() else "Mid / Software"
+    exp_lvl = (
+        "Intern / Entry"
+        if "intern" in role.lower()
+        else "Senior" if "senior" in role.lower() else "Mid / Software"
+    )
     return ExtractedJDRequirements(
         required_skills=req_skills,
         preferred_skills=skills[10:15],
@@ -241,19 +307,48 @@ def _title_priority(title: str, role_hint: str = "") -> int:
     for tok in re.findall(r"[a-z0-9]+", (role_hint or "").lower()):
         if len(tok) > 1 and tok in tl:
             score += 5
-    if any(k in tl for k in ("engineer", "developer", "scientist", "analyst", "intern", "architect", "sre", "devops", "ml", "ai", "data")):
+    if any(
+        k in tl
+        for k in (
+            "engineer",
+            "developer",
+            "scientist",
+            "analyst",
+            "intern",
+            "architect",
+            "sre",
+            "devops",
+            "ml",
+            "ai",
+            "data",
+        )
+    ):
         score += 3
-    if any(k in tl for k in ("account executive", "sales", "recruiter", "counsel", "accounting", "tax")):
+    if any(
+        k in tl
+        for k in (
+            "account executive",
+            "sales",
+            "recruiter",
+            "counsel",
+            "accounting",
+            "tax",
+        )
+    ):
         score -= 2
     return score
 
 
-async def _fetch_all_greenhouse_postings(company: str, role_hint: str = "") -> list[dict[str, Any]]:
+async def _fetch_all_greenhouse_postings(
+    company: str, role_hint: str = ""
+) -> list[dict[str, Any]]:
     slugs = slug_variants(company)
     async with httpx.AsyncClient(timeout=6.5) as client:
         for slug in slugs[:2]:
             try:
-                resp = await client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")
+                resp = await client.get(
+                    f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
+                )
                 if resp.status_code == 200:
                     jobs = resp.json().get("jobs") or []
                     jobs_sorted = sorted(
@@ -270,8 +365,11 @@ async def _fetch_all_greenhouse_postings(company: str, role_hint: str = "") -> l
                                     "jd_company": company,
                                     "jd_title": j.get("title") or "Engineering Role",
                                     "jd_source": "greenhouse",
-                                    "jd_url": j.get("absolute_url") or f"https://boards.greenhouse.io/{slug}",
-                                    "jd_location": (j.get("location") or {}).get("name", ""),
+                                    "jd_url": j.get("absolute_url")
+                                    or f"https://boards.greenhouse.io/{slug}",
+                                    "jd_location": (j.get("location") or {}).get(
+                                        "name", ""
+                                    ),
                                     "jd_text": txt[:6000],
                                     "required_skills": extract_jd_skills(txt)[:12],
                                     "responsibilities": extract_jd_requirements(txt),
@@ -289,13 +387,18 @@ async def _fetch_all_lever_postings(company: str) -> list[dict[str, Any]]:
     async with httpx.AsyncClient(timeout=4.5) as client:
         for slug in slugs[:2]:
             try:
-                resp = await client.get(f"https://api.lever.co/v0/postings/{slug}?mode=json")
+                resp = await client.get(
+                    f"https://api.lever.co/v0/postings/{slug}?mode=json"
+                )
                 if resp.status_code == 200:
                     jobs = resp.json()
                     if isinstance(jobs, list) and jobs:
                         postings = []
                         for j in jobs[:40]:
-                            parts = [j.get("descriptionPlain") or _strip_html(j.get("description") or "")]
+                            parts = [
+                                j.get("descriptionPlain")
+                                or _strip_html(j.get("description") or "")
+                            ]
                             for lst in j.get("lists") or []:
                                 header = lst.get("text") or ""
                                 body = _strip_html(lst.get("content") or "")
@@ -308,11 +411,16 @@ async def _fetch_all_lever_postings(company: str) -> list[dict[str, Any]]:
                                         "jd_company": company,
                                         "jd_title": j.get("text") or "Engineering Role",
                                         "jd_source": "lever",
-                                        "jd_url": j.get("hostedUrl") or f"https://jobs.lever.co/{slug}",
-                                        "jd_location": (j.get("categories") or {}).get("location", ""),
+                                        "jd_url": j.get("hostedUrl")
+                                        or f"https://jobs.lever.co/{slug}",
+                                        "jd_location": (j.get("categories") or {}).get(
+                                            "location", ""
+                                        ),
                                         "jd_text": txt[:6000],
                                         "required_skills": extract_jd_skills(txt)[:12],
-                                        "responsibilities": extract_jd_requirements(txt),
+                                        "responsibilities": extract_jd_requirements(
+                                            txt
+                                        ),
                                     }
                                 )
                         if postings:
@@ -322,7 +430,9 @@ async def _fetch_all_lever_postings(company: str) -> list[dict[str, Any]]:
     return []
 
 
-async def _fetch_job_api_postings(company: str, role_hint: str = "") -> list[dict[str, Any]]:
+async def _fetch_job_api_postings(
+    company: str, role_hint: str = ""
+) -> list[dict[str, Any]]:
     """Fetch live postings from JSearch (JSEARCH_API_KEY / RAPIDAPI_JSEARCH_KEY) or Adzuna."""
     postings: list[dict[str, Any]] = []
     jsearch_key = os.getenv("JSEARCH_API_KEY") or os.getenv("RAPIDAPI_JSEARCH_KEY")
@@ -346,7 +456,9 @@ async def _fetch_job_api_postings(company: str, role_hint: str = "") -> list[dic
                             postings.append(
                                 {
                                     "jd_company": top.get("employer_name") or company,
-                                    "jd_title": top.get("job_title") or role_hint or "Technical Role",
+                                    "jd_title": top.get("job_title")
+                                    or role_hint
+                                    or "Technical Role",
                                     "jd_source": "jsearch",
                                     "jd_url": top.get("job_apply_link") or "",
                                     "jd_location": top.get("job_city") or "",
@@ -378,11 +490,18 @@ async def _fetch_job_api_postings(company: str, role_hint: str = "") -> list[dic
                         if len(txt) >= 50:
                             postings.append(
                                 {
-                                    "jd_company": top.get("company", {}).get("display_name") or company,
-                                    "jd_title": top.get("title") or role_hint or "Technical Role",
+                                    "jd_company": top.get("company", {}).get(
+                                        "display_name"
+                                    )
+                                    or company,
+                                    "jd_title": top.get("title")
+                                    or role_hint
+                                    or "Technical Role",
                                     "jd_source": "adzuna",
                                     "jd_url": top.get("redirect_url") or "",
-                                    "jd_location": top.get("location", {}).get("display_name", ""),
+                                    "jd_location": top.get("location", {}).get(
+                                        "display_name", ""
+                                    ),
                                     "jd_text": txt[:6000],
                                     "required_skills": extract_jd_skills(txt)[:12],
                                     "responsibilities": extract_jd_requirements(txt),
@@ -394,16 +513,32 @@ async def _fetch_job_api_postings(company: str, role_hint: str = "") -> list[dic
     return postings
 
 
-def _select_best_posting(postings: list[dict[str, Any]], target_role: str) -> dict[str, Any] | None:
+def _select_best_posting(
+    postings: list[dict[str, Any]], target_role: str
+) -> dict[str, Any] | None:
     if not postings:
         return None
-    role_tokens = [t for t in re.findall(r"[a-z0-9]+", (target_role or "software engineer").lower()) if len(t) > 1]
+    role_tokens = [
+        t
+        for t in re.findall(r"[a-z0-9]+", (target_role or "software engineer").lower())
+        if len(t) > 1
+    ]
     best = None
     best_score = -1
     for p in postings:
         title = str(p.get("jd_title") or "").lower()
         score = sum(3 if tok in title else 0 for tok in role_tokens)
-        if any(k in title for k in ("engineer", "developer", "scientist", "analyst", "intern", "architect")):
+        if any(
+            k in title
+            for k in (
+                "engineer",
+                "developer",
+                "scientist",
+                "analyst",
+                "intern",
+                "architect",
+            )
+        ):
             score += 1
         if score > best_score:
             best_score = score
@@ -418,21 +553,89 @@ def _build_role_fallback_jd(target_company: str, target_role: str) -> dict[str, 
     role_lower = display_role.lower()
 
     if any(k in role_lower for k in ("ml", "ai", "machine learning", "nlp")):
-        skills = ["Python", "PyTorch", "TensorFlow", "Scikit-Learn", "NLP", "LLMs", "SQL", "Docker", "FastAPI"]
+        skills = [
+            "Python",
+            "PyTorch",
+            "TensorFlow",
+            "Scikit-Learn",
+            "NLP",
+            "LLMs",
+            "SQL",
+            "Docker",
+            "FastAPI",
+        ]
     elif "data scien" in role_lower:
-        skills = ["Python", "SQL", "Pandas", "NumPy", "Scikit-Learn", "Machine Learning", "Data Analysis", "Statistics"]
+        skills = [
+            "Python",
+            "SQL",
+            "Pandas",
+            "NumPy",
+            "Scikit-Learn",
+            "Machine Learning",
+            "Data Analysis",
+            "Statistics",
+        ]
     elif "frontend" in role_lower or "react" in role_lower:
-        skills = ["TypeScript", "JavaScript", "React", "Next.js", "HTML", "CSS", "Testing", "Git"]
+        skills = [
+            "TypeScript",
+            "JavaScript",
+            "React",
+            "Next.js",
+            "HTML",
+            "CSS",
+            "Testing",
+            "Git",
+        ]
     elif "backend" in role_lower:
-        skills = ["Python", "Java", "Go", "FastAPI", "SQL", "PostgreSQL", "Redis", "Docker", "Microservices", "REST APIs"]
+        skills = [
+            "Python",
+            "Java",
+            "Go",
+            "FastAPI",
+            "SQL",
+            "PostgreSQL",
+            "Redis",
+            "Docker",
+            "Microservices",
+            "REST APIs",
+        ]
     elif "devops" in role_lower or "sre" in role_lower or "cloud" in role_lower:
-        skills = ["AWS", "Docker", "Kubernetes", "Terraform", "CI/CD", "Linux", "GitHub Actions", "Python"]
+        skills = [
+            "AWS",
+            "Docker",
+            "Kubernetes",
+            "Terraform",
+            "CI/CD",
+            "Linux",
+            "GitHub Actions",
+            "Python",
+        ]
     elif "analyst" in role_lower:
-        skills = ["SQL", "Python", "Pandas", "Data Analysis", "Tableau", "Power BI", "Communication"]
+        skills = [
+            "SQL",
+            "Python",
+            "Pandas",
+            "Data Analysis",
+            "Tableau",
+            "Power BI",
+            "Communication",
+        ]
     else:
-        skills = ["Python", "JavaScript", "TypeScript", "React", "SQL", "REST APIs", "Docker", "Git", "System Design"]
+        skills = [
+            "Python",
+            "JavaScript",
+            "TypeScript",
+            "React",
+            "SQL",
+            "REST APIs",
+            "Docker",
+            "Git",
+            "System Design",
+        ]
 
-    comp_skills = list(COMPANY_REQUIREMENTS.get(display_company, {}).get("required_skills", []))
+    comp_skills = list(
+        COMPANY_REQUIREMENTS.get(display_company, {}).get("required_skills", [])
+    )
     combined_skills = list(dict.fromkeys(comp_skills + skills))[:10]
     responsibilities = [
         f"Design, implement, and test production features and services as a {display_role} at {display_company}.",
@@ -457,7 +660,9 @@ def _build_role_fallback_jd(target_company: str, target_role: str) -> dict[str, 
     }
 
 
-async def fetch_company_postings_raw(company: str, role_hint: str = "") -> list[dict[str, Any]]:
+async def fetch_company_postings_raw(
+    company: str, role_hint: str = ""
+) -> list[dict[str, Any]]:
     """Fetch & SQLite-cache all live postings discovered for a company."""
     comp = (company or "").strip()
     if not comp or os.getenv("TESTING", "").lower() in ("true", "1"):
@@ -502,9 +707,11 @@ async def fetch_company_jd(
             "jd_url": "",
             "jd_location": "",
             "jd_text": clean_jd[:6000],
-            "required_skills": structured.required_skills or extract_jd_skills(clean_jd),
+            "required_skills": structured.required_skills
+            or extract_jd_skills(clean_jd),
             "preferred_skills": structured.preferred_skills,
-            "responsibilities": structured.key_responsibilities or extract_jd_requirements(clean_jd),
+            "responsibilities": structured.key_responsibilities
+            or extract_jd_requirements(clean_jd),
             "interview_rounds": structured.interview_rounds,
             "experience_level": structured.experience_level,
         }
@@ -521,14 +728,19 @@ async def fetch_company_jd(
 
     base = chosen or _build_role_fallback_jd(comp or "Target Company", role)
     structured = await extract_structured_jd_requirements(
-        base.get("jd_text", ""), base.get("jd_company", comp), base.get("jd_title", role)
+        base.get("jd_text", ""),
+        base.get("jd_company", comp),
+        base.get("jd_title", role),
     )
     enriched = {
         **base,
-        "required_skills": structured.required_skills or base.get("required_skills", []),
+        "required_skills": structured.required_skills
+        or base.get("required_skills", []),
         "preferred_skills": structured.preferred_skills,
-        "responsibilities": structured.key_responsibilities or base.get("responsibilities", []),
-        "interview_rounds": structured.interview_rounds or _infer_rounds_locally(base.get("jd_title", role), base.get("jd_text", "")),
+        "responsibilities": structured.key_responsibilities
+        or base.get("responsibilities", []),
+        "interview_rounds": structured.interview_rounds
+        or _infer_rounds_locally(base.get("jd_title", role), base.get("jd_text", "")),
         "experience_level": structured.experience_level,
     }
     cache_set("resolved_jd", cache_key, enriched, ttl_seconds=1800)
@@ -557,7 +769,9 @@ async def fetch_company_positions(
         for post in raw_posts[:25]:
             title = post.get("jd_title") or "Technical Role"
             if q and q.lower() not in title.lower():
-                q_tokens = [tok for tok in re.findall(r"[a-z0-9]+", q.lower()) if len(tok) > 1]
+                q_tokens = [
+                    tok for tok in re.findall(r"[a-z0-9]+", q.lower()) if len(tok) > 1
+                ]
                 title_l = title.lower()
                 if q_tokens and not any(tok in title_l for tok in q_tokens):
                     continue
@@ -573,11 +787,16 @@ async def fetch_company_positions(
             if req_skills:
                 fit_pct = round(
                     0.75 * float(sem["skill_match_pct"])
-                    + 0.25 * float(sem.get("experience_alignment_pct", sem["skill_match_pct"])),
+                    + 0.25
+                    * float(
+                        sem.get("experience_alignment_pct", sem["skill_match_pct"])
+                    ),
                     1,
                 )
             else:
-                fit_pct = round(min(25.0, float(sem.get("experience_alignment_pct", 0.0)) * 0.4), 1)
+                fit_pct = round(
+                    min(25.0, float(sem.get("experience_alignment_pct", 0.0)) * 0.4), 1
+                )
 
             scored.append(
                 {
@@ -590,7 +809,9 @@ async def fetch_company_positions(
                     "matched_skills": sem["matched_skills"][:6],
                     "missing_skills": sem["missing_skills"][:5],
                     "required_skills": req_skills[:8],
-                    "interview_rounds": _infer_rounds_locally(title, post.get("jd_text", "")),
+                    "interview_rounds": _infer_rounds_locally(
+                        title, post.get("jd_text", "")
+                    ),
                     "jd_text": post.get("jd_text", "")[:2500],
                 }
             )
@@ -615,10 +836,17 @@ async def fetch_company_positions(
                 async with httpx.AsyncClient(timeout=12.0) as client:
                     resp = await client.post(
                         url,
-                        json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json"}},
+                        json={
+                            "contents": [{"parts": [{"text": prompt}]}],
+                            "generationConfig": {
+                                "responseMimeType": "application/json"
+                            },
+                        },
                     )
                     if resp.status_code == 200:
-                        txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        txt = resp.json()["candidates"][0]["content"]["parts"][0][
+                            "text"
+                        ]
                         parsed = json.loads(txt)
                         for t in parsed.get("titles") or []:
                             if t and t not in suggested_titles:
@@ -628,17 +856,31 @@ async def fetch_company_positions(
 
         if len(suggested_titles) < 3:
             # Infer candidate domains dynamically from their CV skills instead of a closed list
-            sk_lower = " ".join(s.lower() for s in skills) + " " + (cv_text or "").lower()
-            if any(k in sk_lower for k in ("pytorch", "tensorflow", "machine learning", "nlp")):
-                suggested_titles.extend(["ML Engineer", "AI Software Engineer", "Data Scientist"])
+            sk_lower = (
+                " ".join(s.lower() for s in skills) + " " + (cv_text or "").lower()
+            )
+            if any(
+                k in sk_lower
+                for k in ("pytorch", "tensorflow", "machine learning", "nlp")
+            ):
+                suggested_titles.extend(
+                    ["ML Engineer", "AI Software Engineer", "Data Scientist"]
+                )
             if any(k in sk_lower for k in ("react", "typescript", "css", "next.js")):
                 suggested_titles.extend(["Frontend Engineer", "Full Stack Developer"])
-            if any(k in sk_lower for k in ("fastapi", "django", "spring boot", "postgresql", "go")):
-                suggested_titles.extend(["Backend Engineer", "Software Development Engineer"])
+            if any(
+                k in sk_lower
+                for k in ("fastapi", "django", "spring boot", "postgresql", "go")
+            ):
+                suggested_titles.extend(
+                    ["Backend Engineer", "Software Development Engineer"]
+                )
             if any(k in sk_lower for k in ("kubernetes", "terraform", "aws", "docker")):
                 suggested_titles.append("DevOps / Platform Engineer")
             if not suggested_titles:
-                suggested_titles.extend(["Software Engineer", "Full Stack Engineer", "Backend Developer"])
+                suggested_titles.extend(
+                    ["Software Engineer", "Full Stack Engineer", "Backend Developer"]
+                )
 
         for title in list(dict.fromkeys(suggested_titles))[:6]:
             fb = _build_role_fallback_jd(comp or "Target Company", title)

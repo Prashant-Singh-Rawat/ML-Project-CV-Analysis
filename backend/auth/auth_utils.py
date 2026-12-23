@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -62,10 +62,9 @@ def validate_password_strength(password: str) -> tuple[bool, str]:
 # ── JWT Tokens ───────────────────────────────────────────────────────────────
 def create_access_token(data: dict, expires_delta: timedelta = None) -> str:
     to_encode = data.copy()
-    expire = datetime.utcnow() + (
-        expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
-    to_encode.update({"exp": expire, "iat": datetime.utcnow().isoformat()})
+    now = datetime.now(timezone.utc)
+    expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+    to_encode.update({"exp": expire, "iat": int(now.timestamp())})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
@@ -103,3 +102,64 @@ def get_current_user(authorization: str | None = None) -> dict:
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
     return user
+
+
+# ── Google ID Token Verification ─────────────────────────────────────────────
+_GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
+_DEFAULT_GOOGLE_CLIENT_ID = (
+    "132721264540-a2794sbnqvens788p1tqe26asn0q1i9r.apps.googleusercontent.com"
+)
+
+
+async def verify_google_id_token(id_token: str) -> dict:
+    """
+    Cryptographically validate a Google Identity Services ID token via tokeninfo.
+    Returns verified claims: email, google_id (sub), name.
+    Raises ValueError on any validation failure.
+    """
+    import httpx
+
+    if not id_token or not isinstance(id_token, str) or not id_token.strip():
+        raise ValueError("Google ID token is required.")
+
+    raw_client_ids = (
+        os.environ.get("GOOGLE_CLIENT_ID", "").strip() or _DEFAULT_GOOGLE_CLIENT_ID
+    )
+    allowed_client_ids = {
+        cid.strip() for cid in raw_client_ids.split(",") if cid.strip()
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": id_token.strip()},
+            )
+    except httpx.HTTPError as exc:
+        raise ValueError(
+            f"Failed to reach Google token verification service: {exc}"
+        ) from exc
+
+    if resp.status_code != 200:
+        raise ValueError("Invalid or expired Google ID token.")
+
+    claims = resp.json()
+    if claims.get("aud") not in allowed_client_ids:
+        raise ValueError("Google ID token audience mismatch.")
+    if claims.get("iss") not in _GOOGLE_ISSUERS:
+        raise ValueError("Invalid Google ID token issuer.")
+
+    email = claims.get("email")
+    sub = claims.get("sub")
+    if not email or not sub:
+        raise ValueError("Google ID token missing required claims.")
+
+    email_verified = claims.get("email_verified")
+    if email_verified in (False, "false", "False", 0, "0"):
+        raise ValueError("Google email address is not verified.")
+
+    return {
+        "email": email,
+        "google_id": str(sub),
+        "name": claims.get("name") or email.split("@")[0],
+    }

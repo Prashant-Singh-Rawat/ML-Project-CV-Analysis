@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 _default_db_path = os.path.join(os.path.dirname(__file__), "users.db")
 DATABASE_PATH = os.getenv("DB_PATH", _default_db_path)
 
+
 def get_connection():
     conn = sqlite3.connect(DATABASE_PATH, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -20,7 +21,8 @@ def init_db():
     """Initialize the database and create tables if they don't exist."""
     conn = get_connection()
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email TEXT UNIQUE NOT NULL,
@@ -36,7 +38,8 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             last_login TEXT
         )
-    """)
+    """
+    )
     # Column migration safety checks
     try:
         c.execute("ALTER TABLE users ADD COLUMN phone TEXT")

@@ -1,12 +1,18 @@
 import os
-from typing import Any
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from services.interview_engine import generate_tailored_questions, grade_answer_against_rubric
-from services.jd_fetcher import extract_jd_skills, fetch_company_jd, fetch_company_positions
+from services.interview_engine import (
+    generate_tailored_questions,
+    grade_answer_against_rubric,
+)
+from services.jd_fetcher import (
+    extract_jd_skills,
+    fetch_company_jd,
+    fetch_company_positions,
+)
 from utils.cv_parser import extract_skills, extract_text_from_file
 from utils.logger import logger
 
@@ -107,7 +113,8 @@ async def generate_interview_questions(
         target_company=jd_ctx.get("jd_company", target_company),
         skills=skill_list,
         jd_text=jd_ctx.get("jd_text", ""),
-        jd_skills=jd_ctx.get("required_skills", []) or extract_jd_skills(jd_ctx.get("jd_text", "")),
+        jd_skills=jd_ctx.get("required_skills", [])
+        or extract_jd_skills(jd_ctx.get("jd_text", "")),
         jd_requirements=jd_ctx.get("responsibilities", []),
         interview_rounds=jd_ctx.get("interview_rounds", []),
         stage=stage,
@@ -160,7 +167,9 @@ async def transcribe_interview_audio(audio: UploadFile = File(...)):
                             "fallback_required": False,
                         }
         except Exception as exc:
-            logger.warning("Groq Whisper transcription failed", extra={"error": str(exc)})
+            logger.warning(
+                "Groq Whisper transcription failed", extra={"error": str(exc)}
+            )
 
     hf_token = os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_API_KEY")
     if hf_token:
@@ -168,7 +177,10 @@ async def transcribe_interview_audio(audio: UploadFile = File(...)):
             async with httpx.AsyncClient(timeout=45.0) as client:
                 resp = await client.post(
                     "https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo",
-                    headers={"Authorization": f"Bearer {hf_token}", "Content-Type": content_type},
+                    headers={
+                        "Authorization": f"Bearer {hf_token}",
+                        "Content-Type": content_type,
+                    },
                     content=audio_bytes,
                 )
                 if resp.status_code == 200:
@@ -181,7 +193,9 @@ async def transcribe_interview_audio(audio: UploadFile = File(...)):
                             "fallback_required": False,
                         }
         except Exception as exc:
-            logger.warning("HuggingFace Whisper transcription failed", extra={"error": str(exc)})
+            logger.warning(
+                "HuggingFace Whisper transcription failed", extra={"error": str(exc)}
+            )
 
     return {
         "transcript": "",

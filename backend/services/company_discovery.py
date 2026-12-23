@@ -24,7 +24,11 @@ from utils.logger import logger
 
 def slug_variants(company_name: str) -> list[str]:
     """Generate clean ATS board slug candidates dynamically from user text."""
-    clean = re.sub(r"\b(inc|llc|ltd|corp|co|technologies|tech|labs|ai)\b\.?", "", (company_name or "").lower()).strip()
+    clean = re.sub(
+        r"\b(inc|llc|ltd|corp|co|technologies|tech|labs|ai)\b\.?",
+        "",
+        (company_name or "").lower(),
+    ).strip()
     compact = re.sub(r"[^a-z0-9]", "", (company_name or "").lower())
     hyphen = re.sub(r"[^a-z0-9]+", "-", (company_name or "").lower()).strip("-")
     base_compact = re.sub(r"[^a-z0-9]", "", clean)
@@ -71,7 +75,9 @@ async def _probe_ats_company(query: str) -> list[dict[str, Any]]:
 
     async with httpx.AsyncClient(timeout=3.5) as client:
         for slug in slugs[:2]:
-            gh_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=false"
+            gh_url = (
+                f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=false"
+            )
             try:
                 r = await client.get(gh_url)
                 if r.status_code == 200:
@@ -133,7 +139,9 @@ async def _query_job_apis_for_companies(query: str) -> list[dict[str, Any]]:
                         emp = (job.get("employer_name") or "").strip()
                         if emp and emp.lower() not in seen:
                             seen.add(emp.lower())
-                            results.append({"name": emp, "domain": "", "source": "jsearch"})
+                            results.append(
+                                {"name": emp, "domain": "", "source": "jsearch"}
+                            )
         except Exception:
             pass
 
@@ -144,7 +152,12 @@ async def _query_job_apis_for_companies(query: str) -> list[dict[str, Any]]:
             async with httpx.AsyncClient(timeout=4.5) as client:
                 resp = await client.get(
                     "https://api.adzuna.com/v1/api/jobs/us/search/1",
-                    params={"app_id": adzuna_id, "app_key": adzuna_key, "what": query, "results_per_page": 8},
+                    params={
+                        "app_id": adzuna_id,
+                        "app_key": adzuna_key,
+                        "what": query,
+                        "results_per_page": 8,
+                    },
                 )
                 if resp.status_code == 200:
                     seen = set()
@@ -152,7 +165,9 @@ async def _query_job_apis_for_companies(query: str) -> list[dict[str, Any]]:
                         emp = (job.get("company", {}).get("display_name") or "").strip()
                         if emp and emp.lower() not in seen:
                             seen.add(emp.lower())
-                            results.append({"name": emp, "domain": "", "source": "adzuna"})
+                            results.append(
+                                {"name": emp, "domain": "", "source": "adzuna"}
+                            )
         except Exception:
             pass
 
@@ -204,7 +219,10 @@ async def search_companies(query: str, limit: int = 10) -> dict[str, Any]:
         for batch in prefix_hits:
             if isinstance(batch, list):
                 for item in batch:
-                    if isinstance(item, dict) and q.lower() in str(item.get("name", "")).lower():
+                    if (
+                        isinstance(item, dict)
+                        and q.lower() in str(item.get("name", "")).lower()
+                    ):
                         key = item["name"].strip().lower()
                         if key not in seen_names:
                             seen_names.add(key)

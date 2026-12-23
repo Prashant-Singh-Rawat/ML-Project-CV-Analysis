@@ -24,22 +24,29 @@ from routes.resume_history import router as resume_history_router
 from services.company_discovery import search_companies
 from services.interview_engine import grade_answer_against_rubric
 from services.jd_fetcher import fetch_company_jd
-from utils.cv_parser import SUPPORTED_CV_EXTENSIONS, extract_text_from_file, extract_text_from_pdf, parse_cv_text
+from utils.cv_parser import (
+    SUPPORTED_CV_EXTENSIONS,
+    extract_text_from_file,
+    extract_text_from_pdf,
+    parse_cv_text,
+)
 from utils.limiter import (
     limiter,
     HAS_SLOWAPI,
     RateLimitExceeded,
     _rate_limit_exceeded_handler,
     RATE_ANALYZE,
-    RATE_FEATURES_HVY,
-    RATE_FEATURES_LGT,
-    RATE_AUTH,
 )
 from utils.logger import logger
 from utils.middleware import RequestIDMiddleware, TimingMiddleware
 
+
 def _load_dotenv_if_present():
-    for env_path in [".env", os.path.join(os.path.dirname(__file__), ".env"), os.path.join(os.path.dirname(__file__), "..", ".env")]:
+    for env_path in [
+        ".env",
+        os.path.join(os.path.dirname(__file__), ".env"),
+        os.path.join(os.path.dirname(__file__), "..", ".env"),
+    ]:
         if os.path.isfile(env_path):
             with open(env_path, "r", encoding="utf-8") as f:
                 for line in f:
@@ -51,7 +58,9 @@ def _load_dotenv_if_present():
                         if k not in os.environ:
                             os.environ[k] = v
 
+
 _load_dotenv_if_present()
+
 
 def _validate_env():
     """Fail fast if security-critical env vars are misconfigured."""
@@ -60,7 +69,7 @@ def _validate_env():
         print(
             "[STARTUP ERROR] JWT_SECRET_KEY is not set.\n"
             "Generate one with:\n"
-            "  python -c \"import secrets; print(secrets.token_hex(32))\"\n"
+            '  python -c "import secrets; print(secrets.token_hex(32))"\n'
             "Then set it in your .env file.",
             file=sys.stderr,
         )
@@ -70,10 +79,11 @@ def _validate_env():
             f"[STARTUP ERROR] JWT_SECRET_KEY is too short ({len(jwt_secret)} chars).\n"
             "Minimum required: 32 characters.\n"
             "Generate a secure one with:\n"
-            "  python -c \"import secrets; print(secrets.token_hex(32))\"",
+            '  python -c "import secrets; print(secrets.token_hex(32))"',
             file=sys.stderr,
         )
         sys.exit(1)
+
 
 _validate_env()  # Called at module load time before any endpoint is registered
 
@@ -104,16 +114,27 @@ async def lifespan(app_instance: FastAPI):
         _t2 = time.time()
         loaded = await asyncio.to_thread(model_manager.load_models)
         if not loaded:
-            logger.info("startup_model_train_begin", extra={"stage": "model_train", "status": "begin"})
+            logger.info(
+                "startup_model_train_begin",
+                extra={"stage": "model_train", "status": "begin"},
+            )
             await asyncio.to_thread(model_manager.train_models)
             logger.info(
                 "startup_model_train_complete",
-                extra={"stage": "model_train", "status": "complete", "duration_s": round(time.time() - _t2, 2)},
+                extra={
+                    "stage": "model_train",
+                    "status": "complete",
+                    "duration_s": round(time.time() - _t2, 2),
+                },
             )
         else:
             logger.info(
                 "startup_model_loaded",
-                extra={"stage": "model_load", "status": "complete", "duration_s": round(time.time() - _t2, 2)},
+                extra={
+                    "stage": "model_load",
+                    "status": "complete",
+                    "duration_s": round(time.time() - _t2, 2),
+                },
             )
     except Exception as exc:
         logger.error(
@@ -125,7 +146,11 @@ async def lifespan(app_instance: FastAPI):
     keepalive_handle = asyncio.create_task(keep_alive_task())
     logger.info(
         "startup_complete",
-        extra={"stage": "startup", "status": "complete", "total_duration_s": round(time.time() - _t0, 2)},
+        extra={
+            "stage": "startup",
+            "status": "complete",
+            "total_duration_s": round(time.time() - _t0, 2),
+        },
     )
     try:
         yield
@@ -173,6 +198,7 @@ app.add_middleware(RequestIDMiddleware)
 if HAS_SLOWAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 
 # Global Exception Handler
 @app.exception_handler(Exception)
@@ -530,7 +556,7 @@ async def get_market_pulse():
 @limiter.limit(RATE_ANALYZE)
 async def analyze_cv(
     request: Request,
-    cv_file: UploadFile = File(...),
+    cv_file: UploadFile | str = File(...),
     cgpa: float | None = Form(None),
     target_company: str | None = Form(None),
     target_role: str | None = Form("Software Engineer"),
@@ -540,8 +566,12 @@ async def analyze_cv(
 ):
     # 1. Read and parse multi-format CV (PDF, DOCX, or PNG/JPG/WEBP image)
     MAX_CV_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
-    filename = (cv_file.filename or "").strip().lower()
-    content_type = (cv_file.content_type or "").lower()
+    filename = (
+        "" if isinstance(cv_file, str) else (cv_file.filename or "").strip().lower()
+    )
+    content_type = (
+        "" if isinstance(cv_file, str) else (cv_file.content_type or "").lower()
+    )
     if not filename or not filename.endswith(SUPPORTED_CV_EXTENSIONS):
         raise HTTPException(
             status_code=400,
@@ -571,7 +601,9 @@ async def analyze_cv(
             file_parser = "pymupdf"
         else:
             cv_text, file_parser = await asyncio.wait_for(
-                asyncio.to_thread(extract_text_from_file, file_bytes, filename, content_type),
+                asyncio.to_thread(
+                    extract_text_from_file, file_bytes, filename, content_type
+                ),
                 timeout=25.0,
             )
     except HTTPException:
@@ -585,8 +617,12 @@ async def analyze_cv(
             detail="Resume parsing timed out. The file might be too large or complex.",
         )
     except Exception as e:
-        logger.error("CV Parsing Error", extra={"error": str(e), "cv_filename": filename})
-        raise HTTPException(status_code=500, detail=f"Failed to read resume file: {e!s}")
+        logger.error(
+            "CV Parsing Error", extra={"error": str(e), "cv_filename": filename}
+        )
+        raise HTTPException(
+            status_code=500, detail=f"Failed to read resume file: {e!s}"
+        )
 
     if not cv_text.strip():
         hint = (
@@ -622,12 +658,16 @@ async def analyze_cv(
 
     # Target company resolution (supports arbitrary Greenhouse/Lever companies or defaults)
     if not target_company or target_company in ("null", "undefined"):
-        detected_company = next((c for c in COMPANIES if c.lower() in cv_text.lower()), None)
+        detected_company = next(
+            (c for c in COMPANIES if c.lower() in cv_text.lower()), None
+        )
         target_company = detected_company or COMPANIES[0]
 
     # GitHub Profile Auto-extraction
     extracted_github = ""
-    github_match = re.search(r"(?:github\.com/)([a-zA-Z0-9_\-]+)", cv_text, re.IGNORECASE)
+    github_match = re.search(
+        r"(?:github\.com/)([a-zA-Z0-9_\-]+)", cv_text, re.IGNORECASE
+    )
     if github_match:
         extracted_github = f"https://github.com/{github_match.group(1)}"
     if not github_url or "github.com" not in github_url.lower():
@@ -703,9 +743,7 @@ async def analyze_cv(
     placement_status = (
         "High Chance"
         if blended_prob >= 72.0
-        else "Medium Chance"
-        if blended_prob >= 48.0
-        else "Low Chance"
+        else "Medium Chance" if blended_prob >= 48.0 else "Low Chance"
     )
 
     comparison_metrics = {
@@ -835,7 +873,8 @@ async def analyze_cv(
         market_pulse_adjustments=market_pulse,
         hiring_analysis=hiring_analysis,
         experience_level=experience_level or "fresher",
-        match_details=jd_match_res.get("match_details") or rf_pred.get("match_details", []),
+        match_details=jd_match_res.get("match_details")
+        or rf_pred.get("match_details", []),
         target_role=clean_role,
         file_parser=file_parser,
         jd_context=jd_ctx,
@@ -857,5 +896,12 @@ async def evaluate_answer(req: EvaluateAnswerRequest):
     return await grade_answer_against_rubric(
         question=req.question,
         user_answer=req.answer,
-        key_concepts=["architecture", "testing", "tradeoffs", "metrics", "python", "react"],
+        key_concepts=[
+            "architecture",
+            "testing",
+            "tradeoffs",
+            "metrics",
+            "python",
+            "react",
+        ],
     )

@@ -128,7 +128,9 @@ def extract_text_from_image(
     Extract resume text from an image upload using Vision LLM API (Gemini 2.5 Flash,
     Groq Llama Vision, or OpenRouter Vision) with local OCR fallback if installed.
     """
-    mime = content_type or mimetypes.guess_type(filename or "resume.png")[0] or "image/png"
+    mime = (
+        content_type or mimetypes.guess_type(filename or "resume.png")[0] or "image/png"
+    )
     b64_img = base64.b64encode(file_bytes).decode("ascii")
     ocr_prompt = (
         "Transcribe ALL text from this resume image accurately and completely, "
@@ -165,11 +167,17 @@ def extract_text_from_image(
     # 2. Groq / OpenRouter Vision fallback
     groq_key = os.getenv("GROQ_API_KEY")
     if groq_key:
-        for model in ("meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.2-11b-vision-preview"):
+        for model in (
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "llama-3.2-11b-vision-preview",
+        ):
             try:
                 resp = httpx.post(
                     "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                    headers={
+                        "Authorization": f"Bearer {groq_key}",
+                        "Content-Type": "application/json",
+                    },
                     json={
                         "model": model,
                         "temperature": 0.1,
@@ -178,7 +186,12 @@ def extract_text_from_image(
                                 "role": "user",
                                 "content": [
                                     {"type": "text", "text": ocr_prompt},
-                                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_img}"}},
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {
+                                            "url": f"data:{mime};base64,{b64_img}"
+                                        },
+                                    },
                                 ],
                             }
                         ],
@@ -201,7 +214,9 @@ def extract_text_from_image(
         engine = RapidOCR()
         result, _ = engine(file_bytes)
         if result:
-            return "\n".join(line[1] for line in result if len(line) >= 2 and line[1]).strip()
+            return "\n".join(
+                line[1] for line in result if len(line) >= 2 and line[1]
+            ).strip()
     except ImportError:
         pass
     except Exception as exc:
@@ -237,7 +252,11 @@ def extract_text_from_docx(file_bytes: bytes) -> str:
                 lines.append(txt)
         for table in doc.tables:
             for row in table.rows:
-                row_vals = [cell.text.strip() for cell in row.cells if cell.text and cell.text.strip()]
+                row_vals = [
+                    cell.text.strip()
+                    for cell in row.cells
+                    if cell.text and cell.text.strip()
+                ]
                 if row_vals:
                     lines.append(" | ".join(dict.fromkeys(row_vals)))
         extracted = "\n".join(lines).strip()
@@ -312,7 +331,9 @@ def extract_text_from_pdf(file_bytes: bytes) -> str:
                         break
                     pix = page.get_pixmap(dpi=160)
                     ocr_txt = extract_text_from_image(
-                        pix.tobytes("png"), filename=f"page_{idx}.png", content_type="image/png"
+                        pix.tobytes("png"),
+                        filename=f"page_{idx}.png",
+                        content_type="image/png",
                     )
                     if ocr_txt:
                         ocr_parts.append(ocr_txt)
@@ -359,7 +380,12 @@ def parse_cv_text(text: str) -> dict[str, any]:
     entities = extract_entities(text, doc=doc)
 
     word_count = len(
-        [token for token in doc if not getattr(token, "is_punct", False) and not getattr(token, "is_space", False)]
+        [
+            token
+            for token in doc
+            if not getattr(token, "is_punct", False)
+            and not getattr(token, "is_space", False)
+        ]
     )
     if word_count == 0 and text.strip():
         word_count = len(re.findall(r"\b\w+\b", text))

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { FiExternalLink, FiX, FiCheckCircle, FiAlertCircle } from 'react-icons/fi';
 
-const SkillGapAnalysis = ({ missingSkills, matchedSkills }) => {
+const SkillGapAnalysis = ({ missingSkills }) => {
   const [selectedSkill, setSelectedSkill] = useState(null);
 
   if (!missingSkills || missingSkills.length === 0) {
