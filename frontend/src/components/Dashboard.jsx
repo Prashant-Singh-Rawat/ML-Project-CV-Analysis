@@ -428,6 +428,18 @@ const Dashboard = ({ result, metrics, onBack }) => {
     top_candidate: 92,
   };
   const jdContext = result?.jd_context || null;
+  const salaryEstimate = result?.salary_estimate || null;
+  const atsBreakdown = result?.ats_breakdown || null;
+  const hasLiveJd = Boolean(jdContext?.jd_source && jdContext.jd_source !== 'role_fallback');
+  const cvTrustPct = Math.min(
+    98,
+    Math.round(
+      (matched_skills.length > 0 ? 45 : 20) +
+      (hasLiveJd ? 25 : 15) +
+      (github_analysis?.some(g => g.issue === 'GitHub Profile Linked') ? 20 : 5) +
+      ((result?.extracted_entities?.organizations?.length || 0) > 0 ? 8 : 2)
+    )
+  );
   const skillPlan = generateSkillPlan(missing_skills);
   const weeklyRoutine = generateWeeklyRoutine(skillPlan);
   const totalUpskillHours = skillPlan.reduce((sum, s) => sum + s.hours, 0);
@@ -669,15 +681,15 @@ const Dashboard = ({ result, metrics, onBack }) => {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                 {[
-                  { label: 'Your Skill Match', value: `${Math.round(skill_match_pct)}%`, diff: Math.round(skill_match_pct) - 78, bench: '78%' },
-                  { label: 'Your Placement Score', value: `${placement_probability}%`, diff: Math.round(placement_probability - 72), bench: '72%' },
-                  { label: 'Top Candidate Match', value: '92%', diff: Math.round(skill_match_pct - 92), bench: 'Industry Best' },
+                  { label: 'Your Skill Match', value: `${Math.round(skill_match_pct)}%`, diff: Math.round(skill_match_pct - (compMetrics.industry_avg ?? 65)), bench: `${compMetrics.industry_avg ?? 65}%` },
+                  { label: 'Recruiter ATS Score', value: `${placement_probability}%`, diff: Math.round(placement_probability - (compMetrics.industry_avg ?? 65)), bench: `${compMetrics.industry_avg ?? 65}%` },
+                  { label: 'Top Candidate Target', value: `${compMetrics.top_candidate ?? 88}%`, diff: Math.round(placement_probability - (compMetrics.top_candidate ?? 88)), bench: 'Top Screen' },
                 ].map((item, i) => (
                   <div key={i} className="stat-card text-center">
                     <div className="text-2xl font-black text-slate-800 mb-1">{item.value}</div>
                     <div className="text-slate-500 text-[10px] uppercase tracking-wider mb-2">{item.label}</div>
                     <div className={`text-xs font-bold ${item.diff >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                      {item.diff >= 0 ? '↑' : '↓'} {Math.abs(item.diff)}% vs avg ({item.bench})
+                      {item.diff >= 0 ? '↑' : '↓'} {Math.abs(item.diff)}% vs benchmark ({item.bench})
                     </div>
                   </div>
                 ))}
@@ -685,10 +697,31 @@ const Dashboard = ({ result, metrics, onBack }) => {
               <div className="w-full h-64">
                 <Radar
                   data={{
-                    labels: ['Skill Match','Placement','Keywords','Formatting','Experience'],
+                    labels: ['Core Skills', 'ATS Overall', 'Doc Overlap', 'Bullet Fit', 'Seniority Fit'],
                     datasets: [
-                      { label: 'You', data: [skill_match_pct, placement_probability, 80, 75, 70], backgroundColor: 'rgba(139,92,246,0.2)', borderColor: '#8b5cf6', pointBackgroundColor: '#7c3aed', borderWidth: 2 },
-                      { label: 'Industry Average', data: [78, 72, 70, 68, 65], backgroundColor: 'rgba(6,182,212,0.1)', borderColor: '#06b6d4', pointBackgroundColor: '#0891b2', borderWidth: 2, borderDash: [5,5] },
+                      {
+                        label: 'Your CV',
+                        data: [
+                          skill_match_pct,
+                          placement_probability,
+                          compMetrics.doc_similarity ?? atsBreakdown?.doc_similarity_pct ?? skill_match_pct,
+                          compMetrics.experience_alignment ?? atsBreakdown?.experience_alignment_pct ?? skill_match_pct,
+                          compMetrics.seniority_fit ?? atsBreakdown?.seniority_fit_pct ?? placement_probability,
+                        ],
+                        backgroundColor: 'rgba(139,92,246,0.2)',
+                        borderColor: '#8b5cf6',
+                        pointBackgroundColor: '#7c3aed',
+                        borderWidth: 2,
+                      },
+                      {
+                        label: 'Competitive Threshold',
+                        data: [72, 72, 65, 68, 75],
+                        backgroundColor: 'rgba(6,182,212,0.1)',
+                        borderColor: '#06b6d4',
+                        pointBackgroundColor: '#0891b2',
+                        borderWidth: 2,
+                        borderDash: [5,5],
+                      },
                     ]
                   }}
                   options={{ scales: { r: { angleLines: { color: 'rgba(226,232,240,1)' }, grid: { color: 'rgba(226,232,240,1)' }, pointLabels: { color: '#6b7280', font: { size: 11 } }, ticks: { display: false } } }, plugins: { legend: { labels: { color: '#9ca3af', usePointStyle: true } } }, maintainAspectRatio: false }}
@@ -701,14 +734,14 @@ const Dashboard = ({ result, metrics, onBack }) => {
         {activeTab === 'verification' && (
           <div className="lg:col-span-2 space-y-6">
             <div className="glass-card p-8">
-              <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2"><FiShield className="text-blue-400"/> CV Trust Index</h3>
+              <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2"><FiShield className="text-blue-400"/> CV Trust & Evidence Index</h3>
               <div className="h-4 bg-slate-50 rounded-full overflow-hidden flex mb-2">
-                <div className="h-full bg-emerald-500" style={{ width: '82%' }} />
-                <div className="h-full bg-yellow-500/50" style={{ width: '18%' }} />
+                <div className="h-full bg-emerald-500" style={{ width: `${cvTrustPct}%` }} />
+                <div className="h-full bg-yellow-500/50" style={{ width: `${100 - cvTrustPct}%` }} />
               </div>
               <div className="flex justify-between text-xs text-slate-500 font-bold uppercase tracking-wider">
-                <span className="text-emerald-400">82% Verified</span>
-                <span className="text-yellow-400">18% Pending</span>
+                <span className="text-emerald-500">{cvTrustPct}% Evidenced</span>
+                <span className="text-amber-500">{100 - cvTrustPct}% Unverified</span>
               </div>
             </div>
 
@@ -1319,9 +1352,6 @@ const Dashboard = ({ result, metrics, onBack }) => {
                   {missing_skills.slice(0, 4).map((skill, idx) => {
                     const matchedPlan = skillPlan.find(p => p.skill === skill) || {};
                     const links = matchedPlan.links || ['https://www.coursera.org/', 'https://www.udemy.com/'];
-                    // Estimations based on skills
-                    const baseInr = 500000 + (idx * 150000);
-                    const baseUsd = 60000 + (idx * 12000);
                     return (
                       <div key={idx} className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-3">
                         <div className="flex justify-between items-center">
@@ -1351,23 +1381,27 @@ const Dashboard = ({ result, metrics, onBack }) => {
                           </div>
                         </div>
 
-                        {/* Salary in 2 categories */}
+                        {/* Live Role Compensation Context */}
                         <div className="pt-2 border-t border-slate-200 space-y-1">
-                          <span className="text-[10px] font-bold text-slate-500 block">💼 ESTIMATED SALARY BUMP (2 CATEGORIES):</span>
-                          <div className="grid grid-cols-2 gap-2 mt-1">
-                            <div className="p-2 rounded bg-emerald-500/5 border border-emerald-500/10">
-                              <div className="text-[8px] text-slate-500 font-bold uppercase">India (Rupees)</div>
-                              <div className="text-xs font-bold text-emerald-400">₹{baseInr.toLocaleString('en-IN')} - ₹{(baseInr + 300000).toLocaleString('en-IN')}</div>
+                          <span className="text-[10px] font-bold text-slate-500 block">🎯 TARGET ROLE MARKET PACKAGE ({result?.target_role || 'Role'}):</span>
+                          {salaryEstimate?.is_live ? (
+                            <div className="grid grid-cols-2 gap-2 mt-1">
+                              <div className="p-2 rounded bg-emerald-500/5 border border-emerald-500/10">
+                                <div className="text-[8px] text-slate-500 font-bold uppercase">Local INR (India)</div>
+                                <div className="text-xs font-bold text-emerald-600">{salaryEstimate.inr_range?.lpa_formatted || 'USD/Global Feed'}</div>
+                              </div>
+                              <div className="p-2 rounded bg-blue-500/5 border border-blue-500/10">
+                                <div className="text-[8px] text-slate-500 font-bold uppercase">USD Live Range</div>
+                                <div className="text-xs font-bold text-blue-600">{salaryEstimate.usd_range?.formatted}</div>
+                              </div>
                             </div>
-                            <div className="p-2 rounded bg-blue-500/5 border border-blue-500/10">
-                              <div className="text-[8px] text-slate-500 font-bold uppercase">Outside (Dollars)</div>
-                              <div className="text-xs font-bold text-blue-400">${baseUsd.toLocaleString()} - ${(baseUsd + 20000).toLocaleString()}</div>
-                            </div>
-                          </div>
+                          ) : (
+                            <p className="text-[11px] text-slate-500">Closes a missing JD requirement needed to qualify for target compensation.</p>
+                          )}
                         </div>
 
                         <div className="pt-2 flex justify-between items-center text-[10px] text-slate-500 border-t border-slate-200 font-mono">
-                          <span>Expected Scope: 12-18 Hours</span>
+                          <span>Expected Scope: {matchedPlan.hours || 14} Hours</span>
                           <a href="https://github.com" target="_blank" rel="noopener noreferrer" className="text-cyan-400 hover:underline">🔗 Reference Templates</a>
                         </div>
                       </div>
@@ -1386,68 +1420,115 @@ const Dashboard = ({ result, metrics, onBack }) => {
         {activeTab === 'salary_roi' && (
           <div className="lg:col-span-2 space-y-6 animate-fade-in-up">
             <div className="glass-card p-8">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="p-3 rounded-xl bg-emerald-500/20 text-emerald-400">
-                  <FiTarget size={24} />
-                </div>
-                <div>
-                  <h3 className="text-xl font-bold text-slate-800">Salary Estimator & Upskill ROI</h3>
-                  <p className="text-xs text-slate-500 mt-1">Analyze projected market salary increases by completing your active skill learning tracks</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                {[
-                  { label: 'Current Skill Match', value: `${Math.round(skill_match_pct)}%`, labelColor: 'text-violet-400' },
-                  { 
-                    label: 'Estimated Base Package', 
-                    value: (
-                      <div className="space-y-1">
-                        <div className="text-emerald-400 font-black text-lg">${Math.round(65000 + skill_match_pct * 350).toLocaleString()} - ${Math.round(85000 + skill_match_pct * 450).toLocaleString()}</div>
-                        <div className="text-slate-500 text-xs font-bold">₹{Math.round((65000 + skill_match_pct * 350) * 83).toLocaleString('en-IN')} - ₹{Math.round((85000 + skill_match_pct * 450) * 83).toLocaleString('en-IN')}</div>
-                      </div>
-                    ), 
-                    customValue: true 
-                  },
-                  { 
-                    label: 'Upskill Potential Bonus', 
-                    value: (
-                      <div className="space-y-1">
-                        <div className="text-yellow-400 font-black text-lg">+${(missing_skills.length * 2800).toLocaleString()} / Year</div>
-                        <div className="text-slate-500 text-xs font-bold">+₹{(missing_skills.length * 2800 * 83).toLocaleString('en-IN')} / Year</div>
-                      </div>
-                    ), 
-                    customValue: true 
-                  },
-                ].map((item, i) => (
-                  <div key={i} className="bg-slate-50 border border-slate-200 p-5 rounded-xl text-center flex flex-col justify-between min-h-[110px]">
-                    <span className="text-slate-500 text-[10px] uppercase font-bold tracking-wider">{item.label}</span>
-                    {item.customValue ? (
-                      <div className="mt-2">{item.value}</div>
-                    ) : (
-                      <div className={`text-xl font-black mt-2 ${item.labelColor}`}>{item.value}</div>
-                    )}
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="p-3 rounded-xl bg-emerald-500/20 text-emerald-500">
+                    <FiTarget size={24} />
                   </div>
-                ))}
+                  <div>
+                    <h3 className="text-xl font-bold text-slate-800">Real-Time Company & Role Compensation</h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Live market salary data for <strong>{salaryEstimate?.role || result?.target_role || 'Target Role'}</strong> at <strong>{salaryEstimate?.company || jdContext?.jd_company || 'Market'}</strong> (zero synthetic estimates)
+                    </p>
+                  </div>
+                </div>
+                <span className={`text-[11px] font-bold px-3 py-1 rounded-full ${
+                  salaryEstimate?.status === 'live_company'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : salaryEstimate?.status === 'live_market'
+                    ? 'bg-blue-100 text-blue-700'
+                    : 'bg-amber-100 text-amber-700'
+                }`}>
+                  {salaryEstimate?.status === 'live_company'
+                    ? `Verified Company Pay (${salaryEstimate.sample_size} postings)`
+                    : salaryEstimate?.status === 'live_market'
+                    ? `Live Role Market (${salaryEstimate.sample_size} postings)`
+                    : 'Live Compensation Unavailable'}
+                </span>
               </div>
 
-              <div className="p-5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-4">
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Salary Simulator (2 Categories)</h4>
-                <p className="text-xs text-slate-500">
-                  Each required skill added to your resume increases your competitive value. Here is the estimated annual package bump for target skills:
-                </p>
-                <div className="space-y-3">
-                  {missing_skills.map((skill, idx) => (
-                    <div key={idx} className="flex flex-col md:flex-row md:justify-between md:items-center text-xs border-b border-slate-200 pb-2 gap-2">
-                      <span className="text-slate-600 font-mono font-medium">{skill}</span>
-                      <div className="flex gap-4">
-                        <span className="text-emerald-400 font-bold">🇺🇸 +$2,800 / yr</span>
-                        <span className="text-blue-400 font-bold">🇮🇳 +₹2,32,000 / yr</span>
+              {salaryEstimate?.is_live ? (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                    <div className="bg-slate-50 border border-slate-200 p-5 rounded-xl text-center flex flex-col justify-between min-h-[110px]">
+                      <span className="text-slate-500 text-[10px] uppercase font-bold tracking-wider">USD Live Package Range</span>
+                      <div className="mt-2">
+                        <div className="text-emerald-600 font-black text-lg">{salaryEstimate.usd_range?.formatted || salaryEstimate.predicted_range}</div>
+                        <div className="text-slate-500 text-xs font-medium mt-1">
+                          Median: ${Number(salaryEstimate.usd_range?.median || 0).toLocaleString()} / yr
+                        </div>
                       </div>
                     </div>
-                  ))}
+                    <div className="bg-slate-50 border border-slate-200 p-5 rounded-xl text-center flex flex-col justify-between min-h-[110px]">
+                      <span className="text-slate-500 text-[10px] uppercase font-bold tracking-wider">India Package (Localized)</span>
+                      <div className="mt-2">
+                        <div className="text-blue-600 font-black text-lg">{salaryEstimate.inr_range?.lpa_formatted || 'Not Published'}</div>
+                        <div className="text-slate-500 text-xs font-medium mt-1">
+                          {salaryEstimate.inr_range?.formatted || 'Add ADZUNA / JSEARCH key for local ₹ CTC'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 p-5 rounded-xl text-center flex flex-col justify-between min-h-[110px]">
+                      <span className="text-slate-500 text-[10px] uppercase font-bold tracking-wider">Recruiter Match Readiness</span>
+                      <div className="text-xl font-black mt-2 text-violet-600">{placement_probability}%</div>
+                      <div className="text-slate-500 text-[11px]">{salaryEstimate.confidence} Confidence ({salaryEstimate.sample_size} live)</div>
+                    </div>
+                  </div>
+
+                  {Array.isArray(salaryEstimate.sources) && salaryEstimate.sources.length > 0 && (
+                    <div className="p-5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3 mb-5">
+                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                        Verified Live Job Postings Used ({salaryEstimate.sources.length})
+                      </h4>
+                      <div className="space-y-2.5">
+                        {salaryEstimate.sources.map((src, idx) => (
+                          <div key={idx} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs border-b border-slate-200 pb-2">
+                            <div>
+                              <span className="font-bold text-slate-800">{src.title}</span>
+                              <span className="text-slate-500"> · {src.company} ({src.location || 'Remote'})</span>
+                              <span className="ml-2 text-[10px] px-2 py-0.5 rounded bg-slate-200/70 text-slate-600 font-mono">{src.source}</span>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="font-bold text-emerald-600">{src.salary_text}</span>
+                              {src.url && (
+                                <a href={src.url} target="_blank" rel="noreferrer" className="text-blue-600 font-semibold hover:underline">
+                                  Source ↗
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        {salaryEstimate.data_note} Exchange rate source: {salaryEstimate.fx_source}.
+                      </p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="p-6 rounded-xl border border-amber-200 bg-amber-50/60 text-sm text-amber-900 space-y-2 mb-5">
+                  <p className="font-bold">No published live salary figures were returned for this company/role.</p>
+                  <p className="text-xs text-amber-800 leading-relaxed">
+                    {salaryEstimate?.data_note || 'TonyCV intentionally avoids fabricated salary formulas. Configure ADZUNA_APP_ID / ADZUNA_APP_KEY or JSEARCH_API_KEY in backend env to unlock real-time regional package datasets.'}
+                  </p>
                 </div>
-              </div>
+              )}
+
+              {missing_skills.length > 0 && (
+                <div className="p-5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Missing JD Skills Required for Top Offer Band</h4>
+                  <p className="text-xs text-slate-500">
+                    Closing these JD gaps raises your Recruiter ATS Match ({placement_probability}%) into shortlist range for this compensation band:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {missing_skills.map((skill, idx) => (
+                      <span key={idx} className="text-xs px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 font-mono font-semibold">
+                        + {skill}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

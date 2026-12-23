@@ -5,9 +5,15 @@ import api from '../../services/api';
 const SOURCE_LABELS = {
   greenhouse: { text: 'Greenhouse Live', cls: 'bg-[#E3EDDF] text-[#1E7348]' },
   lever: { text: 'Lever Live', cls: 'bg-[#E3EDDF] text-[#1E7348]' },
+  ashby: { text: 'Ashby Live', cls: 'bg-[#E3EDDF] text-[#1E7348]' },
+  smartrecruiters: { text: 'SmartRecruiters', cls: 'bg-[#E3EDDF] text-[#1E7348]' },
+  workable: { text: 'Workable Live', cls: 'bg-[#E3EDDF] text-[#1E7348]' },
   jsearch: { text: 'Live Jobs API', cls: 'bg-[#E7EDFF] text-[#3569F6]' },
   adzuna: { text: 'Adzuna Jobs', cls: 'bg-[#E7EDFF] text-[#3569F6]' },
+  remotive: { text: 'Remotive Live', cls: 'bg-[#E7EDFF] text-[#3569F6]' },
   clearbit: { text: 'Global Directory', cls: 'bg-[#F5F3EF] text-[#525560]' },
+  wikidata: { text: 'Wikidata', cls: 'bg-[#F5F3EF] text-[#525560]' },
+  github: { text: 'GitHub Org', cls: 'bg-[#F5F3EF] text-[#525560]' },
   cache: { text: 'Cached', cls: 'bg-[#F5F3EF] text-[#525560]' },
   custom: { text: 'Custom Company', cls: 'bg-[#EDE5F5] text-[#6D28D9]' },
 };
@@ -68,7 +74,7 @@ export default function CompanySearchCombobox({
         const res = await api.get('/companies/search', {
           params: { q: trimmed, limit: 8 },
           signal: controller.signal,
-          timeout: 8000,
+          timeout: 15000,
         });
         const list = Array.isArray(res.data?.companies) ? res.data.companies : [];
         setSuggestions(list);

@@ -1,4 +1,6 @@
+import asyncio
 import os
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
@@ -7,7 +9,11 @@ from passlib.context import CryptContext
 # ── Secret Key ──────────────────────────────────────────────────────────────
 # In production, set JWT_SECRET_KEY as an environment variable.
 # The key is written to a local file so it persists across server restarts.
-_KEY_FILE = os.path.join(os.path.dirname(__file__), ".jwt_secret")
+_KEY_FILE = (
+    os.path.join(tempfile.gettempdir(), ".jwt_secret")
+    if os.getenv("VERCEL")
+    else os.path.join(os.path.dirname(__file__), ".jwt_secret")
+)
 
 
 def _get_or_create_secret_key() -> str:
@@ -99,6 +105,14 @@ def get_current_user(authorization: str | None = None) -> dict:
         )
 
     user = user_db.get_user_by_email(payload["sub"])
+    if not user and os.getenv("VERCEL"):
+        user_db.init_db()
+        user = user_db.create_user(
+            email=payload["sub"],
+            name=payload.get("name") or payload["sub"].split("@")[0],
+            hashed_password=None,
+            device_fingerprint=payload.get("device") or "vercel-session",
+        )
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
     return user
@@ -156,6 +170,68 @@ async def verify_google_id_token(id_token: str) -> dict:
 
     email_verified = claims.get("email_verified")
     if email_verified in (False, "false", "False", 0, "0"):
+        raise ValueError("Google email address is not verified.")
+
+    return {
+        "email": email,
+        "google_id": str(sub),
+        "name": claims.get("name") or email.split("@")[0],
+    }
+
+
+async def verify_google_access_token(access_token: str) -> dict:
+    """
+    Validate a Google OAuth2 access token (from GSI initTokenClient popup fallback)
+    via Google tokeninfo + userinfo endpoints. Raises ValueError on failure.
+    """
+    import httpx
+
+    if (
+        not access_token
+        or not isinstance(access_token, str)
+        or not access_token.strip()
+    ):
+        raise ValueError("Google access token is required.")
+
+    raw_client_ids = (
+        os.environ.get("GOOGLE_CLIENT_ID", "").strip() or _DEFAULT_GOOGLE_CLIENT_ID
+    )
+    allowed_client_ids = {
+        cid.strip() for cid in raw_client_ids.split(",") if cid.strip()
+    }
+    tok = access_token.strip()
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            ti_resp, ui_resp = await asyncio.gather(
+                client.get(
+                    "https://www.googleapis.com/oauth2/v3/tokeninfo",
+                    params={"access_token": tok},
+                ),
+                client.get(
+                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                    headers={"Authorization": f"Bearer {tok}"},
+                ),
+            )
+    except httpx.HTTPError as exc:
+        raise ValueError(
+            f"Failed to reach Google token verification service: {exc}"
+        ) from exc
+
+    if ti_resp.status_code != 200 or ui_resp.status_code != 200:
+        raise ValueError("Invalid or expired Google access token.")
+
+    ti = ti_resp.json()
+    aud = ti.get("aud") or ti.get("azp")
+    if aud not in allowed_client_ids:
+        raise ValueError("Google access token client mismatch.")
+
+    claims = ui_resp.json()
+    email = claims.get("email")
+    sub = claims.get("sub")
+    if not email or not sub:
+        raise ValueError("Google userinfo missing required claims.")
+    if claims.get("email_verified") in (False, "false", "False", 0, "0"):
         raise ValueError("Google email address is not verified.")
 
     return {

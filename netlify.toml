@@ -4,7 +4,8 @@
   publish = "dist"
 
 [build.environment]
-  VITE_API_URL = "https://ml-project-cv-analysis.onrender.com"
+  VITE_API_URL = "https://tonycv-api.vercel.app"
+  VITE_GOOGLE_CLIENT_ID = "132721264540-a2794sbnqvens788p1tqe26asn0q1i9r.apps.googleusercontent.com"
   NODE_VERSION = "20"
 
 # Redirect all routes to index.html for React Router (SPA)

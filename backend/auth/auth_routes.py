@@ -32,11 +32,12 @@ class LoginRequest(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
-    google_id_token: str  # JWT token from Google Identity Services
-    name: str
-    email: str
-    google_id: str
-    device_fingerprint: str
+    google_id_token: str = ""  # JWT token from Google Identity Services
+    google_access_token: str = ""  # OAuth2 popup token fallback when One Tap suppressed
+    name: str = ""
+    email: str = ""
+    google_id: str = ""
+    device_fingerprint: str = ""
 
 
 class UserResponse(BaseModel):
@@ -239,7 +240,12 @@ async def google_auth(req: GoogleAuthRequest):
     Verifies the token with Google, then uses verified sub/email only.
     """
     try:
-        verified = await auth_utils.verify_google_id_token(req.google_id_token)
+        if req.google_access_token and not req.google_id_token:
+            verified = await auth_utils.verify_google_access_token(
+                req.google_access_token
+            )
+        else:
+            verified = await auth_utils.verify_google_id_token(req.google_id_token)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 

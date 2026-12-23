@@ -1,12 +1,20 @@
 import os
 import sqlite3
+import tempfile
 from datetime import datetime, timedelta
 
-_default_db_path = os.path.join(os.path.dirname(__file__), "users.db")
+_default_db_path = (
+    os.path.join(tempfile.gettempdir(), "tonycv_users.db")
+    if os.getenv("VERCEL")
+    else os.path.join(os.path.dirname(__file__), "users.db")
+)
 DATABASE_PATH = os.getenv("DB_PATH", _default_db_path)
 
 
 def get_connection():
+    parent = os.path.dirname(os.path.abspath(DATABASE_PATH))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(DATABASE_PATH, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:

@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+tests/
+.pytest_cache/
+.env
+auth/*.db
+auth/*.db-*
+auth/.jwt_secret
+ml_pipeline/model.pkl
+ml_pipeline/metrics.joblib
+ml_pipeline/features.joblib

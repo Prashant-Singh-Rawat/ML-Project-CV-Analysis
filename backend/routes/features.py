@@ -1,5 +1,4 @@
 import asyncio
-import math
 import random
 import re
 from typing import Any
@@ -16,6 +15,10 @@ from services.jd_fetcher import (
     extract_jd_skills,
     fetch_company_jd,
     fetch_company_positions,
+)
+from services.salary_service import (
+    configured_live_api_status,
+    fetch_live_salary_estimate,
 )
 from utils.cv_parser import extract_skills
 from utils.limiter import limiter, RATE_FEATURES_HVY, RATE_FEATURES_LGT
@@ -110,6 +113,7 @@ class SalaryPredictionRequest(BaseModel):
     role: str
     location: str
     experience_years: int
+    company: str | None = ""
 
 
 class AnalyticsRequest(BaseModel):
@@ -675,46 +679,36 @@ async def get_resume_templates():
     ]
 
 
-# ─── 10. SALARY PREDICTION ───
+# ─── 10. REAL-TIME SALARY PREDICTION (LIVE APIs ONLY) ───
 @router.post("/salary-predict")
 @limiter.limit(RATE_FEATURES_LGT)
 async def predict_salary_range(request: Request, req: SalaryPredictionRequest):
-    base_salaries = {
-        "Software Engineer": 70000,
-        "Data Scientist": 85000,
-        "ML Engineer": 90000,
-        "Frontend Developer": 65000,
-        "Backend Developer": 70000,
-        "Full Stack Developer": 80000,
-    }
+    return await fetch_live_salary_estimate(
+        role=req.role,
+        company=req.company or "",
+        location=req.location,
+        experience_years=float(req.experience_years or 0),
+    )
 
-    base = base_salaries.get(req.role, 60000)
-    skill_bonus = len(req.skills) * 2000
-    exp_bonus = req.experience_years * 5000
 
-    location_multipliers = {
-        "Bangalore": 1.2,
-        "San Francisco": 2.2,
-        "New York": 2.0,
-        "London": 1.6,
-        "Remote": 1.3,
-    }
-    multiplier = location_multipliers.get(req.location, 1.0)
-
-    est_salary = (base + skill_bonus + exp_bonus) * multiplier
-    low_bound = int(math.floor(est_salary * 0.9 / 1000) * 1000)
-    high_bound = int(math.ceil(est_salary * 1.1 / 1000) * 1000)
-
-    currency = "$" if req.location in ["San Francisco", "New York", "Remote"] else "₹"
-    if currency == "₹":
-        low_bound = int(low_bound * 0.5)
-        high_bound = int(high_bound * 0.5)
-
+@router.get("/data-sources")
+async def get_live_data_sources():
+    """Return configured real-time external API feed capabilities (booleans only)."""
     return {
-        "predicted_range": f"{currency}{low_bound:,} - {currency}{high_bound:,}",
-        "average_market_median": f"{currency}{int((low_bound + high_bound)/2):,}",
-        "currency": currency,
-        "confidence": "High" if req.experience_years > 2 else "Medium",
+        "api_keys": configured_live_api_status(),
+        "open_live_feeds": [
+            "Greenhouse ATS",
+            "Lever ATS",
+            "Ashby ATS",
+            "SmartRecruiters ATS",
+            "Workable ATS",
+            "Jobicy Live Compensation",
+            "Remotive Remote Jobs",
+            "Clearbit Autocomplete",
+            "Wikidata Enterprises",
+            "GitHub Organizations",
+            "Open Exchange Rates (FX)",
+        ],
     }
 
 

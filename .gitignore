@@ -45,3 +45,5 @@ backend/auth/*.sqlite
 
 # Vercel local link metadata
 .vercel/
+# Local Netlify folder
+.netlify

@@ -320,7 +320,7 @@ const InputForm = ({ onAnalyze, isLoading, analysisStage }) => {
             </label>
             <input
               type="number"
-              step="0.1"
+              step="0.01"
               max="10"
               min="0"
               className={inputCls}

@@ -24,9 +24,11 @@ import httpx
 from pydantic import BaseModel, Field
 
 from ml_pipeline.semantic_matcher import semantic_jd_match
+from ml_pipeline.skill_taxonomy import extract_canonical_skills
 from ml_pipeline.synthetic_data import COMPANY_REQUIREMENTS, SKILLS_DB
 from services.cache_db import cache_get, cache_set
 from services.company_discovery import slug_variants
+from services.salary_service import _annualize_amount, parse_salary_from_text
 from utils.logger import logger
 
 EXTENDED_SKILLS = list(
@@ -110,25 +112,7 @@ def _strip_html(raw_html: str) -> str:
 def extract_jd_skills(jd_text: str, extra_skills: list[str] | None = None) -> list[str]:
     if not jd_text:
         return list(extra_skills or [])
-    normalized = " " + re.sub(r"[./\-_,()]+", " ", jd_text.lower()) + " "
-    found: list[str] = []
-    seen: set[str] = set()
-
-    for skill in EXTENDED_SKILLS:
-        s_clean = re.sub(r"[./\-]+", " ", skill.lower()).strip()
-        if re.search(
-            r"(?<![a-z0-9])" + re.escape(s_clean) + r"(?![a-z0-9])", normalized
-        ):
-            if skill.lower() not in seen:
-                seen.add(skill.lower())
-                found.append(skill)
-
-    for s in extra_skills or []:
-        if s and s.lower() not in seen:
-            seen.add(s.lower())
-            found.append(s)
-
-    return found
+    return extract_canonical_skills(jd_text, extra_skills=extra_skills)
 
 
 def extract_jd_requirements(jd_text: str, max_items: int = 8) -> list[str]:
@@ -430,10 +414,140 @@ async def _fetch_all_lever_postings(company: str) -> list[dict[str, Any]]:
     return []
 
 
+async def _fetch_all_ashby_postings(
+    company: str, role_hint: str = ""
+) -> list[dict[str, Any]]:
+    slugs = slug_variants(company)
+    async with httpx.AsyncClient(timeout=5.5) as client:
+        for slug in slugs[:2]:
+            try:
+                resp = await client.get(
+                    f"https://api.ashbyhq.com/posting-api/job-board/{slug}",
+                    params={"includeCompensation": "true"},
+                )
+                if resp.status_code == 200:
+                    jobs = resp.json().get("jobs") or []
+                    jobs_sorted = sorted(
+                        jobs,
+                        key=lambda j: _title_priority(j.get("title") or "", role_hint),
+                        reverse=True,
+                    )
+                    postings = []
+                    for j in jobs_sorted[:25]:
+                        txt = _strip_html(
+                            j.get("descriptionHtml") or j.get("descriptionPlain") or ""
+                        )
+                        if not txt:
+                            continue
+                        comp_info = j.get("compensation") or {}
+                        comp_summary = comp_info.get("compensationTierSummary") or ""
+                        parsed_sal = parse_salary_from_text(
+                            f"{comp_summary}\n{txt}", "USD"
+                        )
+                        postings.append(
+                            {
+                                "jd_company": company,
+                                "jd_title": j.get("title") or "Engineering Role",
+                                "jd_source": "ashby",
+                                "jd_url": j.get("jobUrl")
+                                or f"https://jobs.ashbyhq.com/{slug}",
+                                "jd_location": j.get("location") or "",
+                                "jd_text": txt[:6000],
+                                "required_skills": extract_jd_skills(txt)[:14],
+                                "responsibilities": extract_jd_requirements(txt),
+                                "salary_min": parsed_sal[0] if parsed_sal else None,
+                                "salary_max": parsed_sal[1] if parsed_sal else None,
+                                "salary_currency": (
+                                    parsed_sal[2] if parsed_sal else "USD"
+                                ),
+                            }
+                        )
+                    if postings:
+                        return postings
+            except Exception:
+                pass
+    return []
+
+
+async def _fetch_all_smartrecruiters_postings(
+    company: str, role_hint: str = ""
+) -> list[dict[str, Any]]:
+    slugs = slug_variants(company)
+    async with httpx.AsyncClient(timeout=5.5) as client:
+        for base_slug in slugs[:2]:
+            for slug in (base_slug, base_slug.capitalize()):
+                try:
+                    resp = await client.get(
+                        f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
+                        params={"limit": 20},
+                    )
+                    if resp.status_code == 200:
+                        items = resp.json().get("content") or []
+                        items_sorted = sorted(
+                            items,
+                            key=lambda j: _title_priority(
+                                j.get("name") or "", role_hint
+                            ),
+                            reverse=True,
+                        )
+                        postings = []
+                        for j in items_sorted[:12]:
+                            jid = j.get("id")
+                            title = j.get("name") or "Engineering Role"
+                            loc = (j.get("location") or {}).get("city") or ""
+                            txt = title
+                            if jid:
+                                try:
+                                    det = await client.get(
+                                        f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{jid}"
+                                    )
+                                    if det.status_code == 200:
+                                        secs = (
+                                            det.json()
+                                            .get("jobAd", {})
+                                            .get("sections", {})
+                                        )
+                                        parts = [
+                                            _strip_html(
+                                                (secs.get(k) or {}).get("text") or ""
+                                            )
+                                            for k in (
+                                                "jobDescription",
+                                                "qualifications",
+                                                "additionalInformation",
+                                            )
+                                        ]
+                                        joined = "\n".join(p for p in parts if p)
+                                        if joined:
+                                            txt = joined
+                                except Exception:
+                                    pass
+                            if len(txt) >= 40:
+                                postings.append(
+                                    {
+                                        "jd_company": company,
+                                        "jd_title": title,
+                                        "jd_source": "smartrecruiters",
+                                        "jd_url": j.get("ref") or "",
+                                        "jd_location": loc,
+                                        "jd_text": txt[:6000],
+                                        "required_skills": extract_jd_skills(txt)[:14],
+                                        "responsibilities": extract_jd_requirements(
+                                            txt
+                                        ),
+                                    }
+                                )
+                        if postings:
+                            return postings
+                except Exception:
+                    pass
+    return []
+
+
 async def _fetch_job_api_postings(
     company: str, role_hint: str = ""
 ) -> list[dict[str, Any]]:
-    """Fetch live postings from JSearch (JSEARCH_API_KEY / RAPIDAPI_JSEARCH_KEY) or Adzuna."""
+    """Fetch live postings from JSearch, Adzuna (US/IN), and Remotive."""
     postings: list[dict[str, Any]] = []
     jsearch_key = os.getenv("JSEARCH_API_KEY") or os.getenv("RAPIDAPI_JSEARCH_KEY")
     q_str = f"{role_hint} at {company}".strip() if role_hint else f"{company} jobs"
@@ -453,6 +567,10 @@ async def _fetch_job_api_postings(
                     for top in (resp.json().get("data") or [])[:15]:
                         txt = (top.get("job_description") or "").strip()
                         if len(txt) >= 60:
+                            lo = top.get("job_min_salary")
+                            hi = top.get("job_max_salary") or lo
+                            period = top.get("job_salary_period") or "YEAR"
+                            curr = (top.get("job_salary_currency") or "USD").upper()
                             postings.append(
                                 {
                                     "jd_company": top.get("employer_name") or company,
@@ -463,8 +581,19 @@ async def _fetch_job_api_postings(
                                     "jd_url": top.get("job_apply_link") or "",
                                     "jd_location": top.get("job_city") or "",
                                     "jd_text": txt[:6000],
-                                    "required_skills": extract_jd_skills(txt)[:12],
+                                    "required_skills": extract_jd_skills(txt)[:14],
                                     "responsibilities": extract_jd_requirements(txt),
+                                    "salary_min": (
+                                        _annualize_amount(float(lo), period)
+                                        if lo
+                                        else None
+                                    ),
+                                    "salary_max": (
+                                        _annualize_amount(float(hi), period)
+                                        if hi
+                                        else None
+                                    ),
+                                    "salary_currency": curr,
                                 }
                             )
         except Exception as exc:
@@ -473,42 +602,53 @@ async def _fetch_job_api_postings(
     adzuna_id = os.getenv("ADZUNA_APP_ID")
     adzuna_key = os.getenv("ADZUNA_APP_KEY")
     if adzuna_id and adzuna_key and not postings:
-        try:
-            async with httpx.AsyncClient(timeout=5.5) as client:
-                resp = await client.get(
-                    "https://api.adzuna.com/v1/api/jobs/us/search/1",
-                    params={
-                        "app_id": adzuna_id,
-                        "app_key": adzuna_key,
-                        "what": f"{company} {role_hint}".strip(),
-                        "results_per_page": 12,
-                    },
-                )
-                if resp.status_code == 200:
-                    for top in (resp.json().get("results") or [])[:12]:
-                        txt = _strip_html(top.get("description") or "")
-                        if len(txt) >= 50:
-                            postings.append(
-                                {
-                                    "jd_company": top.get("company", {}).get(
-                                        "display_name"
-                                    )
-                                    or company,
-                                    "jd_title": top.get("title")
-                                    or role_hint
-                                    or "Technical Role",
-                                    "jd_source": "adzuna",
-                                    "jd_url": top.get("redirect_url") or "",
-                                    "jd_location": top.get("location", {}).get(
-                                        "display_name", ""
-                                    ),
-                                    "jd_text": txt[:6000],
-                                    "required_skills": extract_jd_skills(txt)[:12],
-                                    "responsibilities": extract_jd_requirements(txt),
-                                }
-                            )
-        except Exception as exc:
-            logger.info("Adzuna JD fetch skipped", extra={"error": str(exc)})
+        for country in ("in", "us"):
+            try:
+                async with httpx.AsyncClient(timeout=5.5) as client:
+                    resp = await client.get(
+                        f"https://api.adzuna.com/v1/api/jobs/{country}/search/1",
+                        params={
+                            "app_id": adzuna_id,
+                            "app_key": adzuna_key,
+                            "what": f"{company} {role_hint}".strip(),
+                            "results_per_page": 12,
+                        },
+                    )
+                    if resp.status_code == 200:
+                        for top in (resp.json().get("results") or [])[:12]:
+                            txt = _strip_html(top.get("description") or "")
+                            if len(txt) >= 50:
+                                postings.append(
+                                    {
+                                        "jd_company": top.get("company", {}).get(
+                                            "display_name"
+                                        )
+                                        or company,
+                                        "jd_title": top.get("title")
+                                        or role_hint
+                                        or "Technical Role",
+                                        "jd_source": f"adzuna_{country}",
+                                        "jd_url": top.get("redirect_url") or "",
+                                        "jd_location": top.get("location", {}).get(
+                                            "display_name", ""
+                                        ),
+                                        "jd_text": txt[:6000],
+                                        "required_skills": extract_jd_skills(txt)[:14],
+                                        "responsibilities": extract_jd_requirements(
+                                            txt
+                                        ),
+                                        "salary_min": top.get("salary_min"),
+                                        "salary_max": top.get("salary_max")
+                                        or top.get("salary_min"),
+                                        "salary_currency": (
+                                            "INR" if country == "in" else "USD"
+                                        ),
+                                    }
+                                )
+                        if postings:
+                            break
+            except Exception as exc:
+                logger.info("Adzuna JD fetch skipped", extra={"error": str(exc)})
 
     return postings
 
@@ -668,17 +808,19 @@ async def fetch_company_postings_raw(
     if not comp or os.getenv("TESTING", "").lower() in ("true", "1"):
         return []
 
-    cache_key = f"postings_v2::{comp.lower()}::{role_hint.lower()}"
+    cache_key = f"postings_v3::{comp.lower()}::{role_hint.lower()}"
     cached = cache_get("company_postings", cache_key)
     if isinstance(cached, list) and cached:
         return cached
 
-    api_posts, gh_posts, lv_posts = await asyncio.gather(
+    api_posts, gh_posts, lv_posts, ash_posts, sr_posts = await asyncio.gather(
         _fetch_job_api_postings(comp, role_hint),
         _fetch_all_greenhouse_postings(comp, role_hint),
         _fetch_all_lever_postings(comp),
+        _fetch_all_ashby_postings(comp, role_hint),
+        _fetch_all_smartrecruiters_postings(comp, role_hint),
     )
-    all_posts = api_posts or gh_posts or lv_posts
+    all_posts = api_posts or gh_posts or lv_posts or ash_posts or sr_posts
     if all_posts:
         cache_set("company_postings", cache_key, all_posts[:25], ttl_seconds=1800)
     return all_posts

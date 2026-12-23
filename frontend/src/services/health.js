@@ -23,7 +23,7 @@ const healthClient = axios.create({
     (window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1')
       ? 'http://localhost:8000'
-      : 'https://ml-project-cv-analysis.onrender.com'),
+      : 'https://tonycv-api.vercel.app'),
   timeout: 8000, // 8s per health check attempt so sleeping backends switch promptly to 'waking'
 });
 

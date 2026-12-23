@@ -1,5 +1,6 @@
 import os
 import logging
+import tempfile
 import pandas as pd
 import joblib
 from sklearn.ensemble import RandomForestClassifier
@@ -18,9 +19,14 @@ from ml_pipeline.semantic_matcher import semantic_skill_match
 # ── Logging and model path ──────────────────────────────────────────────────
 logger = logging.getLogger(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "model.pkl")
-METRICS_PATH = os.path.join(BASE_DIR, "metrics.joblib")
-FEATURES_PATH = os.path.join(BASE_DIR, "features.joblib")
+_ARTIFACT_DIR = (
+    tempfile.gettempdir()
+    if os.getenv("VERCEL") and not os.path.exists(os.path.join(BASE_DIR, "model.pkl"))
+    else BASE_DIR
+)
+MODEL_PATH = os.path.join(_ARTIFACT_DIR, "model.pkl")
+METRICS_PATH = os.path.join(_ARTIFACT_DIR, "metrics.joblib")
+FEATURES_PATH = os.path.join(_ARTIFACT_DIR, "features.joblib")
 
 
 def _train_and_save():

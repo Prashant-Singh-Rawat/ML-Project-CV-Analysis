@@ -163,70 +163,109 @@ const RegisterPopup = ({ isOpen, onClose, onAuthSuccess }) => {
       if (!window.google) {
         throw new Error('Google Sign-In library is not loaded. Please refresh the page.');
       }
+
+      const submitGooglePayload = async ({ google_id_token = '', google_access_token = '', payload }) => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        setLoading(true);
+        setAuthStage('connecting');
+        setError('');
+        try {
+          setEmail(payload.email || '');
+          setName(payload.name || '');
+
+          const isReady = await ensureBackendReady(setAuthStage, controller.signal);
+          if (!isReady) {
+            throw new Error('TonyCV server is taking longer than expected. Please try again.');
+          }
+
+          setAuthStage('signing-in');
+          const fpToUse = deviceFingerprint || 'fp-' + (payload.email || Date.now());
+          const authRes = await api.post(
+            '/auth/google',
+            {
+              google_id_token,
+              google_access_token,
+              name: payload.name || (payload.email ? payload.email.split('@')[0] : 'Google User'),
+              email: payload.email || '',
+              google_id: payload.sub || '',
+              device_fingerprint: fpToUse,
+            },
+            { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
+          );
+
+          const data = authRes.data;
+          localStorage.setItem('tonycv_token', data.access_token);
+          localStorage.setItem('tonycv_user', JSON.stringify(data.user));
+          setSuccessMsg('Verified with Google successfully!');
+          redirectTimerRef.current = setTimeout(() => {
+            if (onAuthSuccess) onAuthSuccess(data.user);
+            onClose();
+          }, 700);
+        } catch (innerErr) {
+          if (innerErr.name !== 'AbortError' && innerErr.name !== 'CanceledError') {
+            if (!innerErr.response) markBackendUnhealthy();
+            setError(classifyError(innerErr));
+          }
+        } finally {
+          setLoading(false);
+          setAuthStage(null);
+        }
+      };
+
+      const launchOAuthPopup = () => {
+        if (!window.google?.accounts?.oauth2?.initTokenClient) {
+          setError('Google popup sign-in unavailable. Please allow popups or sign in with email/password.');
+          return;
+        }
+        const tokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_CLIENT_ID,
+          scope: 'openid email profile',
+          callback: async (tokenResponse) => {
+            if (tokenResponse?.error || !tokenResponse?.access_token) {
+              setError('Google sign-in was cancelled or blocked.');
+              return;
+            }
+            try {
+              const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
+              });
+              const info = infoRes.ok ? await infoRes.json() : {};
+              await submitGooglePayload({
+                google_access_token: tokenResponse.access_token,
+                payload: info,
+              });
+            } catch {
+              setError('Failed to verify Google profile. Please try again.');
+            }
+          },
+        });
+        tokenClient.requestAccessToken({ prompt: 'select_account' });
+      };
+
+      if (window.google?.accounts?.oauth2?.initTokenClient) {
+        launchOAuthPopup();
+        return;
+      }
+
       window.google.accounts.id.initialize({
         client_id: GOOGLE_CLIENT_ID,
         callback: async (response) => {
-          abortRef.current?.abort();
-          const controller = new AbortController();
-          abortRef.current = controller;
-
-          setLoading(true);
-          setAuthStage('connecting');
-          setError('');
-          try {
-            if (!response?.credential) {
-              throw new Error('Google verification cancelled.');
-            }
-            const base64Url = response.credential.split('.')[1];
-            const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-            const payload = JSON.parse(window.atob(base64));
-
-            setEmail(payload.email || '');
-            setName(payload.name || '');
-
-            const isReady = await ensureBackendReady(setAuthStage, controller.signal);
-            if (!isReady) {
-              throw new Error('TonyCV server is taking longer than expected. Please try again.');
-            }
-
-            setAuthStage('signing-in');
-            const fpToUse = deviceFingerprint || 'fp-' + payload.email;
-            const authRes = await api.post(
-              '/auth/google',
-              {
-                google_id_token: response.credential,
-                name: payload.name || payload.email.split('@')[0],
-                email: payload.email,
-                google_id: payload.sub,
-                device_fingerprint: fpToUse,
-              },
-              { timeout: AUTH_TIMEOUT_MS, signal: controller.signal }
-            );
-
-            const data = authRes.data;
-            localStorage.setItem('tonycv_token', data.access_token);
-            localStorage.setItem('tonycv_user', JSON.stringify(data.user));
-            setSuccessMsg('Verified with Google successfully!');
-            redirectTimerRef.current = setTimeout(() => {
-              if (onAuthSuccess) onAuthSuccess(data.user);
-              onClose();
-            }, 700);
-          } catch (innerErr) {
-            if (innerErr.name !== 'AbortError' && innerErr.name !== 'CanceledError') {
-              if (!innerErr.response) markBackendUnhealthy();
-              setError(classifyError(innerErr));
-            }
-          } finally {
-            setLoading(false);
-            setAuthStage(null);
+          if (!response?.credential) {
+            setError('Google verification cancelled.');
+            return;
           }
+          const base64Url = response.credential.split('.')[1];
+          const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+          const payload = JSON.parse(window.atob(base64));
+          await submitGooglePayload({ google_id_token: response.credential, payload });
         },
       });
       window.google.accounts.id.prompt((notification) => {
         if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
-          setError(
-            'Google One Tap prompt was suppressed or dismissed by browser settings. Please sign in with email/password or allow third-party sign-in.'
-          );
+          launchOAuthPopup();
         }
       });
     } catch (err) {

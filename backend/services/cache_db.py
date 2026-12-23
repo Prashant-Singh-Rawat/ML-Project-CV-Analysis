@@ -11,12 +11,17 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import tempfile
 import threading
 import time
 from typing import Any
 
-_DEFAULT_CACHE_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(__file__)), "auth", "tonycv_cache.db"
+_DEFAULT_CACHE_PATH = (
+    os.path.join(tempfile.gettempdir(), "tonycv_cache.db")
+    if os.getenv("VERCEL")
+    else os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "auth", "tonycv_cache.db"
+    )
 )
 CACHE_DB_PATH = os.getenv("CACHE_DB_PATH", _DEFAULT_CACHE_PATH)
 

@@ -14,6 +14,13 @@ import re
 import threading
 import numpy as np
 
+from ml_pipeline.skill_taxonomy import (
+    estimate_cv_experience_years,
+    extract_canonical_skills,
+    extract_required_years,
+    normalize_skill,
+)
+
 logger = logging.getLogger(__name__)
 
 # Use multilingual model for cross-lingual semantic matching
@@ -444,43 +451,206 @@ def _semantic_tfidf_similarity(queries: list[str], corpus: list[str]) -> np.ndar
         return scores
 
 
+def _compute_jd_skill_weights(
+    jd_text: str, required_skills: list[str], preferred_skills: list[str] | None = None
+) -> dict[str, float]:
+    """
+    Assign Recruiter ATS importance weights:
+      - Core / repeatedly mentioned skills in Requirements sections: 1.6
+      - Standard required skills: 1.0
+      - Preferred / bonus-only skills: 0.45
+    """
+    jd_l = (jd_text or "").lower()
+    pref_set = {normalize_skill(s).lower() for s in (preferred_skills or []) if s}
+    weights: dict[str, float] = {}
+    for req in required_skills:
+        canon_l = normalize_skill(req).lower()
+        if canon_l in pref_set:
+            weights[req] = 0.45
+            continue
+        freq = len(
+            re.findall(rf"(?<![a-z0-9]){re.escape(req.lower())}(?![a-z0-9])", jd_l)
+        )
+        weights[req] = 1.5 if freq >= 2 else 1.0
+    return weights
+
+
+ATS_HYPERPARAMETERS = {
+    "w_weighted_skills": 0.50,
+    "w_doc_similarity": 0.22,
+    "w_experience_align": 0.18,
+    "w_seniority_fit": 0.10,
+    "core_skill_gate_threshold": 35.0,
+    "core_skill_gate_cap_base": 30.0,
+    "core_skill_gate_slope": 0.42,
+    "seniority_penalty_per_year": 4.5,
+    "seniority_penalty_max": 22.0,
+    "strong_match_floor_skill_pct": 80.0,
+    "strong_match_floor_score": 74.0,
+}
+
+
+def calibrate_recruiter_ats_score(
+    cv_text: str,
+    jd_text: str,
+    target_role: str,
+    experience_level: str,
+    jd_match_res: dict,
+    cgpa: float | None = None,
+) -> dict:
+    """
+    Calibrated Recruiter ATS scoring engine tuned to match real company screening.
+    Eliminates synthetic random-forest distortion (90% vs 40%) and strict string misses (39% vs 87%).
+    """
+    hp = ATS_HYPERPARAMETERS
+    weighted_skill_pct = float(
+        jd_match_res.get(
+            "weighted_skill_match_pct", jd_match_res.get("skill_match_pct", 0.0)
+        )
+    )
+    doc_sim_pct = float(jd_match_res.get("doc_similarity_pct", weighted_skill_pct))
+    exp_align_pct = float(
+        jd_match_res.get("experience_alignment_pct", weighted_skill_pct)
+    )
+
+    req_lo, req_hi = extract_required_years(jd_text or "", target_role or "")
+    cand_years = estimate_cv_experience_years(
+        cv_text or "", experience_level or "fresher"
+    )
+
+    if cand_years >= req_lo:
+        seniority_fit_pct = 100.0
+        seniority_gap = 0.0
+    else:
+        seniority_gap = round(max(0.0, req_lo - cand_years), 1)
+        seniority_fit_pct = max(15.0, 100.0 - seniority_gap * 22.0)
+
+    # Academic signal only matters slightly for intern / fresher entry roles
+    if req_lo <= 1.5 and cgpa is not None and cgpa > 0:
+        cgpa_bonus = max(-3.0, min(4.0, (float(cgpa) - 7.0) * 1.5))
+    else:
+        cgpa_bonus = 0.0
+
+    raw_score = (
+        hp["w_weighted_skills"] * weighted_skill_pct
+        + hp["w_doc_similarity"] * doc_sim_pct
+        + hp["w_experience_align"] * exp_align_pct
+        + hp["w_seniority_fit"] * seniority_fit_pct
+        + cgpa_bonus
+    )
+
+    # Gate 1: prevent false-positive 80-90% when core stack is largely missing
+    if weighted_skill_pct < hp["core_skill_gate_threshold"]:
+        gate_cap = (
+            hp["core_skill_gate_cap_base"]
+            + weighted_skill_pct * hp["core_skill_gate_slope"]
+        )
+        raw_score = min(raw_score, gate_cap)
+
+    # Gate 2: enforce realistic seniority gap penalty for senior/staff roles
+    if seniority_gap >= 2.0:
+        raw_score -= min(
+            hp["seniority_penalty_max"],
+            seniority_gap * hp["seniority_penalty_per_year"],
+        )
+
+    # Gate 3: prevent false-negative 35-45% when candidate satisfies >=80% weighted core skills & seniority
+    if (
+        weighted_skill_pct >= hp["strong_match_floor_skill_pct"]
+        and seniority_fit_pct >= 75.0
+    ):
+        raw_score = max(
+            raw_score,
+            hp["strong_match_floor_score"] + (weighted_skill_pct - 80.0) * 0.55,
+        )
+
+    final_score = round(max(5.0, min(97.0, raw_score)), 1)
+    placement_status = (
+        "High Chance"
+        if final_score >= 72.0
+        else "Medium Chance" if final_score >= 48.0 else "Low Chance"
+    )
+
+    return {
+        "calibrated_score": final_score,
+        "placement_status": placement_status,
+        "weighted_skill_match_pct": round(weighted_skill_pct, 1),
+        "doc_similarity_pct": round(doc_sim_pct, 1),
+        "experience_alignment_pct": round(exp_align_pct, 1),
+        "seniority_fit_pct": round(seniority_fit_pct, 1),
+        "candidate_years_est": cand_years,
+        "jd_required_years_min": req_lo,
+        "jd_required_years_max": req_hi,
+        "seniority_gap_years": seniority_gap,
+        "hyperparameters": dict(hp),
+    }
+
+
 def semantic_jd_match(
     cv_text: str,
     jd_text: str,
     candidate_skills: list[str],
     required_skills: list[str],
     jd_requirements: list[str] | None = None,
+    preferred_skills: list[str] | None = None,
 ) -> dict:
     """
-    2-stage CV-to-JD evaluator combining:
-      Stage 1: Structured skill & ontology matching (+ SentenceTransformer embeddings when available)
-      Stage 2: Requirement-level semantic reranking against CV sentences
-    Returns deterministic alignment metrics cleanly even offline.
+    2-stage calibrated CV-to-JD evaluator combining:
+      Stage 1: Canonical skill alias + ontology + full-CV evidence matching (+ BERT when loaded)
+      Stage 2: Full-document bi-gram TF-IDF similarity + requirement-level bullet reranking
     """
-    cand_set = {
-        s.lower(): s for s in candidate_skills if isinstance(s, str) and s.strip()
-    }
+    cv_extracted = extract_canonical_skills(cv_text or "")
+    expanded_cand: list[str] = []
+    seen_exp: set[str] = set()
+    for raw_s in list(candidate_skills or []) + cv_extracted:
+        if isinstance(raw_s, str) and raw_s.strip():
+            for variant in (raw_s.strip(), normalize_skill(raw_s)):
+                if variant and variant.lower() not in seen_exp:
+                    seen_exp.add(variant.lower())
+                    expanded_cand.append(variant)
+
+    cand_set = {s.lower(): s for s in expanded_cand}
+    cand_canon = {normalize_skill(s).lower(): s for s in expanded_cand}
     cv_lower = (cv_text or "").lower()
 
-    # Stage 1: Skill matching with BERT first, augmented by ontology synonyms
+    # Stage 1: Skill matching with BERT + canonical normalization + ontology synonyms
     base_match = semantic_skill_match(
-        candidate_skills, required_skills, similarity_threshold=0.55
+        expanded_cand, required_skills, similarity_threshold=0.55
     )
+    skill_weights = _compute_jd_skill_weights(
+        jd_text, required_skills, preferred_skills
+    )
+
     matched: list[str] = []
     missing: list[str] = []
     match_details: list[dict] = []
+    matched_weight = 0.0
+    total_weight = 0.0
 
     for detail in base_match.get("match_details", []):
         req = detail["required"]
         req_l = req.lower()
+        req_canon_l = normalize_skill(req).lower()
+        w = float(skill_weights.get(req, 1.0))
+        total_weight += w
+
         is_matched = bool(detail.get("matched"))
         best_match = detail.get("best_match")
         confidence = float(detail.get("confidence") or 0.0)
 
+        if not is_matched and req_canon_l in cand_canon:
+            is_matched = True
+            best_match = cand_canon[req_canon_l]
+            confidence = 96.0
+
         if not is_matched:
-            # Ontology synonym or direct text boundary check
-            syns = _SKILL_SYNONYMS.get(req_l, set())
-            matched_syn = next((cand_set[s] for s in syns if s in cand_set), None)
+            syns = _SKILL_SYNONYMS.get(req_l, set()) | _SKILL_SYNONYMS.get(
+                req_canon_l, set()
+            )
+            matched_syn = next(
+                (cand_set[s] for s in syns if s in cand_set),
+                next((cand_canon[s] for s in syns if s in cand_canon), None),
+            )
             if not matched_syn and re.search(
                 r"(?<![a-z0-9])" + re.escape(req_l) + r"(?![a-z0-9])", cv_lower
             ):
@@ -488,15 +658,21 @@ def semantic_jd_match(
             if matched_syn:
                 is_matched = True
                 best_match = matched_syn
-                confidence = 78.0 if matched_syn != req else 95.0
+                confidence = 82.0 if matched_syn.lower() != req_l else 95.0
 
-        (matched if is_matched else missing).append(req)
+        if is_matched:
+            matched.append(req)
+            matched_weight += w
+        else:
+            missing.append(req)
+
         match_details.append(
             {
                 "required": req,
                 "best_match": best_match if is_matched else None,
                 "confidence": round(confidence, 1),
                 "matched": is_matched,
+                "weight": w,
             }
         )
 
@@ -505,6 +681,18 @@ def semantic_jd_match(
         if required_skills
         else 75.0
     )
+    weighted_skill_match_pct = (
+        round((matched_weight / total_weight) * 100.0, 1)
+        if total_weight > 0
+        else skill_match_pct
+    )
+
+    # Full-document TF-IDF cosine calibrated to realistic ATS range (0.15-0.45 raw -> 32-97%)
+    doc_similarity_pct = weighted_skill_match_pct
+    if (cv_text or "").strip() and (jd_text or "").strip():
+        doc_mat = _semantic_tfidf_similarity([jd_text[:5000]], [cv_text[:5000]])
+        raw_doc_sim = float(doc_mat[0, 0]) if doc_mat.size else 0.0
+        doc_similarity_pct = round(min(98.0, max(10.0, raw_doc_sim * 215.0)), 1)
 
     # Stage 2: Requirement-level evidence matching against CV clauses
     cv_sentences = [
@@ -519,7 +707,7 @@ def semantic_jd_match(
         ][:6]
 
     req_matches: list[dict] = []
-    experience_alignment_pct = skill_match_pct
+    experience_alignment_pct = weighted_skill_match_pct
 
     if reqs and cv_sentences:
         bert_res = semantic_experience_match(
@@ -528,7 +716,7 @@ def semantic_jd_match(
         if "details" in bert_res and bert_res.get("engine") == "bert":
             req_matches = bert_res["details"]
             experience_alignment_pct = round(
-                float(bert_res.get("match_score", skill_match_pct)), 1
+                float(bert_res.get("match_score", weighted_skill_match_pct)), 1
             )
             engine_name = "hybrid-bert-reranker"
         else:
@@ -538,25 +726,30 @@ def semantic_jd_match(
                 row = sim_mat[i]
                 best_j = int(np.argmax(row)) if len(row) else 0
                 raw_sim = float(row[best_j]) if len(row) else 0.0
-                # Boost slightly when overlapping skill tokens exist
                 r_skills = {
-                    s.lower() for s in required_skills if s.lower() in r.lower()
+                    normalize_skill(s).lower()
+                    for s in required_skills
+                    if s.lower() in r.lower() or normalize_skill(s).lower() in r.lower()
                 }
                 matched_here = len(
-                    [s for s in r_skills if s in cand_set or s in cv_lower]
+                    [
+                        s
+                        for s in r_skills
+                        if s in cand_canon or s in cand_set or s in cv_lower
+                    ]
                 )
                 skill_bonus = (
-                    0.30 * (matched_here / max(1, len(r_skills))) if r_skills else 0.0
+                    0.38 * (matched_here / max(1, len(r_skills))) if r_skills else 0.0
                 )
-                combined = min(1.0, raw_sim * 1.35 + skill_bonus)
+                combined = min(1.0, raw_sim * 1.55 + skill_bonus)
                 req_matches.append(
                     {
                         "requirement": r,
                         "best_bullet": (
-                            cv_sentences[best_j] if combined >= 0.30 else None
+                            cv_sentences[best_j] if combined >= 0.28 else None
                         ),
                         "score": round(combined * 100.0, 1),
-                        "matched": combined >= 0.32,
+                        "matched": combined >= 0.30,
                     }
                 )
                 total += combined
@@ -569,6 +762,8 @@ def semantic_jd_match(
         "matched_skills": matched,
         "missing_skills": missing,
         "skill_match_pct": skill_match_pct,
+        "weighted_skill_match_pct": weighted_skill_match_pct,
+        "doc_similarity_pct": doc_similarity_pct,
         "experience_alignment_pct": experience_alignment_pct,
         "match_details": match_details,
         "requirement_matches": req_matches,

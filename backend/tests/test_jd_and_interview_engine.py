@@ -60,8 +60,18 @@ def test_docx_extraction_and_analyze_endpoint():
     body = resp.json()
     assert body["file_parser"] == "python-docx"
     assert body["jd_context"]["jd_title"]
-    assert body["comparison_metrics"]["industry_avg"] == 72.0
-    assert body["comparison_metrics"]["top_candidate"] == 92.0
+    assert (
+        0
+        < body["comparison_metrics"]["industry_avg"]
+        < body["comparison_metrics"]["top_candidate"]
+        <= 100
+    )
+    assert isinstance(body["ats_breakdown"], dict)
+    assert body["salary_estimate"]["status"] in (
+        "live_company",
+        "live_market",
+        "unavailable",
+    )
     assert (
         isinstance(body["score_explanation"], list)
         and len(body["score_explanation"]) >= 2
@@ -201,3 +211,89 @@ def test_company_search_and_dynamic_position_discovery():
     )
     assert r_feat_pos.status_code == 200
     assert len(r_feat_pos.json()["positions"]) >= 1
+
+
+def test_calibrated_ats_gate_and_live_salary_no_fake_data(monkeypatch):
+    from ml_pipeline.semantic_matcher import calibrate_recruiter_ats_score
+    from services.salary_service import fetch_live_salary_estimate
+
+    # 1. Alias normalization prevents false-negative 39% on matching candidates
+    jd_txt = "Senior Backend Engineer requiring 2+ years Python, PostgreSQL, Kubernetes, REST APIs, and Docker."
+    strong_cv = (
+        "3 years of experience building scalable RESTful APIs in Python and FastAPI, "
+        "deployed on k8s clusters with Docker and Postgres databases."
+    )
+    strong_match = semantic_jd_match(
+        cv_text=strong_cv,
+        jd_text=jd_txt,
+        candidate_skills=["Python", "Postgres", "K8s", "Docker", "REST API"],
+        required_skills=["Python", "PostgreSQL", "Kubernetes", "REST APIs", "Docker"],
+    )
+    strong_cal = calibrate_recruiter_ats_score(
+        cv_text=strong_cv,
+        jd_text=jd_txt,
+        target_role="Backend Engineer",
+        experience_level="experienced",
+        jd_match_res=strong_match,
+    )
+    assert strong_match["weighted_skill_match_pct"] == 100.0
+    assert strong_cal["calibrated_score"] >= 74.0
+
+    # 2. Core skill gate prevents false-positive 90% when core stack is missing
+    weak_cv = (
+        "Fresher skilled in HTML and Microsoft Excel looking for entry opportunities."
+    )
+    weak_match = semantic_jd_match(
+        cv_text=weak_cv,
+        jd_text="Staff Backend Engineer (5+ years required) with Java, Spring Boot, Kafka, Kubernetes, AWS.",
+        candidate_skills=["HTML"],
+        required_skills=["Java", "Spring Boot", "Kafka", "Kubernetes", "AWS"],
+    )
+    weak_cal = calibrate_recruiter_ats_score(
+        cv_text=weak_cv,
+        jd_text="Staff Backend Engineer (5+ years required) with Java, Spring Boot, Kafka, Kubernetes, AWS.",
+        target_role="Staff Backend Engineer",
+        experience_level="fresher",
+        jd_match_res=weak_match,
+        cgpa=9.2,
+    )
+    assert weak_cal["calibrated_score"] <= 40.0
+
+    # 3. Salary service uses actual posting compensation when available and returns
+    #    honest 'unavailable' when offline/absent (never fake hardcoded multipliers)
+    real_sal = asyncio.run(
+        fetch_live_salary_estimate(
+            role="Backend Engineer",
+            company="Stripe",
+            location="San Francisco",
+            prefetched_postings=[
+                {
+                    "jd_company": "Stripe",
+                    "jd_title": "Backend Engineer",
+                    "jd_source": "greenhouse",
+                    "jd_location": "San Francisco",
+                    "jd_url": "https://stripe.com/jobs/1",
+                    "salary_min": 160000,
+                    "salary_max": 220000,
+                    "salary_currency": "USD",
+                }
+            ],
+        )
+    )
+    assert real_sal["status"] == "live_company"
+    assert real_sal["is_live"] is True
+    assert real_sal["sample_size"] == 1
+    assert real_sal["min_annual"] == 160000
+
+    monkeypatch.setenv("TESTING", "1")
+    offline_sal = asyncio.run(
+        fetch_live_salary_estimate(
+            role="Obscure Niche Role XYZ",
+            company="NoSalaryCompany999",
+            location="Remote",
+            prefetched_postings=[],
+        )
+    )
+    assert offline_sal["status"] == "unavailable"
+    assert offline_sal["is_live"] is False
+    assert offline_sal["sample_size"] == 0

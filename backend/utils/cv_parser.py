@@ -9,9 +9,13 @@ from xml.etree import ElementTree as ET
 
 import httpx
 import pdfplumber
-import spacy
 
-from ml_pipeline.synthetic_data import SKILLS_DB
+try:
+    import spacy
+except ImportError:
+    spacy = None
+
+from ml_pipeline.skill_taxonomy import extract_canonical_skills, normalize_skill
 
 try:
     from transformers import pipeline
@@ -37,6 +41,9 @@ def get_spacy_nlp():
     with _spacy_lock:
         if _nlp is not None:
             return _nlp
+        if spacy is None:
+            _nlp = False
+            return None
         try:
             _nlp = spacy.load("en_core_web_sm")
         except OSError:
@@ -74,20 +81,10 @@ def get_roberta_pipeline():
 
 def extract_skills(text: str) -> list[str]:
     """
-    Extracts skills from text based on a predefined skills taxonomy and optional RoBERTa NER.
-    Handles variations like 'NodeJS' vs 'Node.js' and ensures word boundaries.
+    Extracts canonical normalized skills from CV text and optional RoBERTa NER.
+    Handles variations like 'ReactJS'/'React.js', 'Postgres'/'PostgreSQL', 'K8s'/'Kubernetes'.
     """
-    text_processed = text.replace(".", " ").replace("/", " ").replace("-", " ")
-    text_lower = text_processed.lower()
-    found_skills = set()
-
-    for skill in SKILLS_DB:
-        skill_clean = skill.lower().replace(".", " ").replace("-", " ")
-        pattern = r"\b" + re.escape(skill_clean) + r"\b"
-        if re.search(pattern, text_lower):
-            found_skills.add(skill)
-        elif skill.lower() in text_lower and len(skill) > 2:
-            found_skills.add(skill)
+    found_skills = set(extract_canonical_skills(text))
 
     ner_pipe = get_roberta_pipeline()
     if ner_pipe:
@@ -96,7 +93,7 @@ def extract_skills(text: str) -> list[str]:
             ner_results = ner_pipe(truncated_text)
             for entity in ner_results:
                 if entity.get("entity_group") in ["MISC", "ORG", "SKILL"]:
-                    extracted_word = entity.get("word", "").strip()
+                    extracted_word = normalize_skill(entity.get("word", "").strip())
                     if len(extracted_word) > 2 and extracted_word.lower() not in [
                         s.lower() for s in found_skills
                     ]:
@@ -108,10 +105,10 @@ def extract_skills(text: str) -> list[str]:
 
 
 def extract_entities(text: str, doc=None) -> dict[str, list[str]]:
-    """Uses spaCy to extract organizations, persons, and locations."""
+    """Uses spaCy (when available) or lightweight heuristics to extract entities."""
     if doc is None:
         nlp_model = get_spacy_nlp()
-        doc = nlp_model(text)
+        doc = nlp_model(text) if nlp_model else None
     entities = {"ORG": [], "PERSON": [], "GPE": []}
 
     for ent in getattr(doc, "ents", ()):
@@ -376,16 +373,20 @@ def parse_cv_text(text: str) -> dict[str, any]:
     """Takes raw CV text and returns parsed skills, entities, and word count."""
     skills = extract_skills(text)
     nlp_model = get_spacy_nlp()
-    doc = nlp_model(text)
+    doc = nlp_model(text) if nlp_model else None
     entities = extract_entities(text, doc=doc)
 
-    word_count = len(
-        [
-            token
-            for token in doc
-            if not getattr(token, "is_punct", False)
-            and not getattr(token, "is_space", False)
-        ]
+    word_count = (
+        len(
+            [
+                token
+                for token in doc
+                if not getattr(token, "is_punct", False)
+                and not getattr(token, "is_space", False)
+            ]
+        )
+        if doc is not None
+        else 0
     )
     if word_count == 0 and text.strip():
         word_count = len(re.findall(r"\b\w+\b", text))

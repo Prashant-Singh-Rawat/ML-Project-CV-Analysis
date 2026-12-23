@@ -60,9 +60,37 @@ const GOOGLE_CLIENT_ID =
 // ── Google Sign-In Button ────────────────────────────────────────────────────
 const GoogleSignInButton = ({ onSuccess, onError, isLoading }) => {
   const handleGoogleClick = () => {
-    // Google Identity Services flow
+    // Google Identity Services flow — prefer OAuth2 popup when available so browser One Tap suppression never blocks login
     if (!window.google) {
       onError('Google Sign-In library is not loaded. Please refresh the page.');
+      return;
+    }
+    if (window.google?.accounts?.oauth2?.initTokenClient) {
+      const tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: 'openid email profile',
+        callback: async (tokenResponse) => {
+          if (tokenResponse?.error || !tokenResponse?.access_token) {
+            onError('Google sign-in was cancelled.');
+            return;
+          }
+          try {
+            const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
+            });
+            const info = infoRes.ok ? await infoRes.json() : {};
+            await onSuccess({
+              google_access_token: tokenResponse.access_token,
+              name: info.name || (info.email ? info.email.split('@')[0] : 'Google User'),
+              email: info.email || '',
+              google_id: info.sub || '',
+            });
+          } catch {
+            onError('Failed to process Google sign-in. Please try again.');
+          }
+        },
+      });
+      tokenClient.requestAccessToken({ prompt: 'select_account' });
       return;
     }
     window.google.accounts.id.initialize({
@@ -73,7 +101,6 @@ const GoogleSignInButton = ({ onSuccess, onError, isLoading }) => {
           return;
         }
         try {
-          // Decode JWT to get user info (just for display — backend validates)
           const base64Url = response.credential.split('.')[1];
           const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
           const payload = JSON.parse(window.atob(base64));
@@ -256,7 +283,7 @@ const AuthPage = ({ onAuthSuccess }) => {
     }
   };
 
-  const handleGoogleSuccess = async ({ google_id_token, name: gName, email: gEmail, google_id }) => {
+  const handleGoogleSuccess = async ({ google_id_token = '', google_access_token = '', name: gName, email: gEmail, google_id }) => {
     if (isLoading) return;
     if (fpLoading) {
       setError('Device verification in progress...');
@@ -285,6 +312,7 @@ const AuthPage = ({ onAuthSuccess }) => {
         `/auth/google`,
         {
           google_id_token,
+          google_access_token,
           name: gName,
           email: gEmail,
           google_id,
