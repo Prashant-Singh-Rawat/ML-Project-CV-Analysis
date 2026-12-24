@@ -17,14 +17,31 @@ const INITIAL_FOLLOWUPS = [
   'Rewrite my project bullets for impact',
 ];
 
-function formatInlineBold(line, keyPrefix) {
-  const parts = String(line).split(/(\*\*[^*]+\*\*)/g);
+function formatInlineMarkdown(line, keyPrefix) {
+  const parts = String(line).split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={`${keyPrefix}-${idx}`} className="font-semibold text-slate-900">
           {part.slice(2, -2)}
         </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={`${keyPrefix}-${idx}`} className="italic text-slate-800">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={`${keyPrefix}-${idx}`}
+          className="px-1 py-0.5 rounded bg-slate-100 text-violet-700 font-mono text-[11px]"
+        >
+          {part.slice(1, -1)}
+        </code>
       );
     }
     return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
@@ -39,7 +56,7 @@ function MessageContent({ text }) {
         line.trim() === '' ? (
           <div key={idx} className="h-1" />
         ) : (
-          <p key={idx}>{formatInlineBold(line, idx)}</p>
+          <p key={idx}>{formatInlineMarkdown(line, idx)}</p>
         )
       )}
     </div>
@@ -375,13 +392,13 @@ const AIAvatar = ({ placement_probability = 0, missing_skills = [], result = {} 
 
           {/* Suggested Follow-up Prompts */}
           {followups.length > 0 && !isTyping && (
-            <div className="px-3 py-2 bg-white border-t border-slate-100 flex gap-1.5 overflow-x-auto scrollbar-hide">
+            <div className="px-3 py-2 bg-white border-t border-slate-100 flex flex-wrap gap-1.5">
               {followups.slice(0, 3).map((prompt, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => handleSendMessage(null, prompt)}
-                  className="text-[11px] font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200/80 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors flex-shrink-0"
+                  className="text-[11px] font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200/80 rounded-full px-2.5 py-1 text-left transition-colors"
                 >
                   {prompt}
                 </button>
@@ -409,7 +426,9 @@ const AIAvatar = ({ placement_probability = 0, missing_skills = [], result = {} 
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={isListening ? 'Listening...' : 'Ask Tony any doubt about your CV...'}
+              placeholder={
+                isListening ? 'Listening...' : 'Ask anything — CV, coding, career, startup...'
+              }
               disabled={isTyping}
               className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-violet-500 transition-colors"
             />

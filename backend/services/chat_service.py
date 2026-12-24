@@ -1,4 +1,4 @@
-"""Conversational AI Recruiter & Career Coach chat service (GPT-first with fallbacks)."""
+"""Conversational AI Assistant & Career Coach service (GPT, Claude, Gemini, AI Gateway, Groq)."""
 
 from __future__ import annotations
 
@@ -82,29 +82,29 @@ def _build_student_context_block(ctx: dict[str, Any]) -> str:
     return (
         "\n".join(parts)
         if parts
-        else "No CV uploaded yet; student is asking general career/CV questions."
+        else "No CV uploaded yet; user is asking a general question."
     )
 
 
 def _build_system_prompt(ctx: dict[str, Any]) -> str:
     context_block = _build_student_context_block(ctx)
     return (
-        "You are Tony, an empathetic, experienced senior technical recruiter and career coach "
-        "inside TonyCV. Speak naturally like a real human mentor talking one-on-one with a student—"
-        "warm, clear, encouraging, honest, and practical.\n\n"
-        "Conversation rules:\n"
-        "1. Answer the student's EXACT question or doubt directly first. Never deflect to unrelated "
-        "technical skill gaps (like AWS) unless they specifically ask about skill gaps or cloud skills.\n"
-        "2. When they ask how to improve part of their CV (such as soft skills, summary, projects, "
-        "impact bullets, or formatting), explain WHY recruiters care and give 2-3 concrete "
-        "'Before -> After' wording examples tailored to their CV and target role.\n"
-        "3. Use the student's real context below whenever helpful, without inventing fake numbers, "
-        "fake jobs, or fake experience. If something is missing from their CV context, acknowledge "
-        "it honestly and tell them how to strengthen it.\n"
-        "4. Keep replies conversational, structured for easy reading (short paragraphs or crisp "
-        "bullets where useful), and end with one natural, helpful follow-up question or next step "
-        "when appropriate.\n\n"
-        f"--- STUDENT CONTEXT ---\n{context_block}"
+        "You are Tony, an intelligent, versatile AI assistant and senior career mentor "
+        "built into TonyCV—combining the broad reasoning of ChatGPT/Claude/Gemini with "
+        "personalized awareness of the user's resume profile below.\n\n"
+        "How to respond:\n"
+        "1. Answer ANY question the user asks directly, thoughtfully, and accurately—whether "
+        "it's career strategy (e.g., job vs startup, MS vs job, switching domains), coding & DSA, "
+        "system design, CV/soft-skill improvements, interview prep, salary negotiation, mindset, "
+        "writing, or general knowledge.\n"
+        "2. Speak naturally like a smart, warm human mentor having a real conversation. Avoid robotic "
+        "templates and never deflect to unrelated CV skills (like AWS) unless asked.\n"
+        "3. Personalize using the student's profile below whenever it genuinely adds value "
+        "(e.g., weighing startup vs job given their skills, or rewriting CV bullets using their stack), "
+        "without forcing CV stats into unrelated general questions.\n"
+        "4. Give clear, structured, actionable reasoning (trade-offs, concrete examples, or step-by-step "
+        "guidance) and end cleanly without repetitive filler.\n\n"
+        f"--- OPTIONAL USER PROFILE CONTEXT ---\n{context_block}"
     )
 
 
@@ -123,12 +123,12 @@ async def _call_gpt_compatible(
         headers.update(extra_headers)
     payload = {
         "model": model,
-        "temperature": 0.6,
-        "max_tokens": 700,
+        "temperature": 0.65,
+        "max_tokens": 900,
         "messages": messages,
     }
     try:
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(timeout=28.0) as client:
             resp = await client.post(
                 f"{base_url.rstrip('/')}/chat/completions",
                 headers=headers,
@@ -152,13 +152,55 @@ async def _call_gpt_compatible(
     return None
 
 
+async def _call_anthropic_chat(
+    system_prompt: str, history_msgs: list[dict[str, str]]
+) -> tuple[str | None, str]:
+    api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    if not api_key or os.getenv("TESTING", "").lower() in ("true", "1"):
+        return None, ""
+    model = os.getenv("ANTHROPIC_CHAT_MODEL", "claude-sonnet-4-20250514").strip()
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model,
+        "max_tokens": 900,
+        "temperature": 0.65,
+        "system": system_prompt,
+        "messages": history_msgs,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=28.0) as client:
+            resp = await client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers=headers,
+                json=payload,
+            )
+            if resp.status_code == 200:
+                blocks = resp.json().get("content") or []
+                texts = [b.get("text", "") for b in blocks if b.get("type") == "text"]
+                joined = "\n".join(t for t in texts if t).strip()
+                if joined:
+                    return joined, model
+            else:
+                logger.warning(
+                    "Anthropic chat non-200 response",
+                    extra={"model": model, "status": resp.status_code},
+                )
+    except Exception as exc:
+        logger.warning("Anthropic chat failed", extra={"error": str(exc)})
+    return None, ""
+
+
 async def _call_gemini_chat(
     system_prompt: str, history_msgs: list[dict[str, str]]
 ) -> tuple[str | None, str]:
-    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     if not api_key or os.getenv("TESTING", "").lower() in ("true", "1"):
         return None, ""
-    model = os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash")
+    model = os.getenv("GEMINI_CHAT_MODEL", "gemini-2.5-flash").strip()
     contents = []
     for m in history_msgs:
         role = "model" if m["role"] == "assistant" else "user"
@@ -166,11 +208,11 @@ async def _call_gemini_chat(
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 700},
+        "generationConfig": {"temperature": 0.65, "maxOutputTokens": 900},
     }
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     try:
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(timeout=28.0) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code == 200:
                 candidates = resp.json().get("candidates") or []
@@ -178,6 +220,11 @@ async def _call_gemini_chat(
                     parts = (candidates[0].get("content") or {}).get("parts") or []
                     if parts and parts[0].get("text"):
                         return parts[0]["text"].strip(), model
+            else:
+                logger.warning(
+                    "Gemini chat non-200 response",
+                    extra={"model": model, "status": resp.status_code},
+                )
     except Exception as exc:
         logger.warning("Gemini chat failed", extra={"error": str(exc)})
     return None, ""
@@ -195,13 +242,10 @@ def _analyze_cv_signals(cv_text: str) -> dict[str, Any]:
             re.I,
         )
     )
-    has_github = "github.com" in text.lower()
-    has_linkedin = "linkedin.com" in text.lower()
     return {
         "has_numbers": has_numbers,
         "has_soft_buzzwords": has_soft_buzzwords,
-        "has_github": has_github,
-        "has_linkedin": has_linkedin,
+        "has_github": "github.com" in text.lower(),
         "word_count": len(text.split()),
     }
 
@@ -211,10 +255,10 @@ def _smart_career_coach_fallback(
     history: list[dict[str, str]],
     ctx: dict[str, Any],
 ) -> tuple[str, list[str]]:
-    """Human-sounding, context-grounded career coach when live LLM API keys aren't set."""
+    """Contextual fallback advisor covering career decisions, CV strategy, and setup guidance."""
     q = message.strip()
     ql = q.lower()
-    role = _clean_text(ctx.get("target_role") or "your target role", 80)
+    role = _clean_text(ctx.get("target_role") or "Software / Full Stack Engineer", 80)
     company = _clean_text(ctx.get("target_company") or "", 80)
     role_label = f"{role} at {company}" if company else role
     matched = [str(s) for s in (ctx.get("matched_skills") or []) if s]
@@ -223,9 +267,69 @@ def _smart_career_coach_fallback(
     cv_text = str(ctx.get("cv_text") or "")
     cv_sig = _analyze_cv_signals(cv_text)
     lead_skill = matched[0] if matched else "your core stack"
-    second_skill = matched[1] if len(matched) > 1 else "backend APIs"
+    second_skill = matched[1] if len(matched) > 1 else "backend systems"
 
-    # 1. Soft skills in CV / Resume
+    # 1. Career Dilemma: Job vs Startup / Entrepreneurship
+    if ("startup" in ql or "business" in ql or "entrepreneur" in ql) and (
+        "job" in ql or "or" in ql or "vs" in ql or "should i" in ql
+    ):
+        skills_note = (
+            f"With strengths like {', '.join(matched[:4])}, you already have tools to build real products."
+            if matched
+            else "Your technical base gives you options in both paths."
+        )
+        reply = (
+            f"Choosing between a job and building a startup comes down to **risk tolerance, financial runway, and how fast you want structured mentorship**:\n\n"
+            f"1. **When a Job (especially at an early-stage/growth startup or strong product company) makes more sense first:**\n"
+            "• You learn production engineering, how teams ship, sales/distribution, and user feedback—while getting paid and building savings.\n"
+            "• Zero financial pressure lets you validate startup ideas on nights/weekends without rushing.\n\n"
+            "2. **When going straight into a Startup makes sense:**\n"
+            "• You already have a specific painful problem, a few real users willing to test/pay, and 12–18 months of financial runway.\n"
+            "• You're okay doing customer interviews, sales, and debugging end-to-end every day.\n\n"
+            f"3. **Best hybrid move right now:** Take a strong **{role}** offer first (or join a 10–50 person startup as an early engineer) for 1–2 years so you get paid to learn how companies scale. {skills_note}\n\n"
+            "Tell me your current situation (final-year student, financial pressure, or do you already have an idea?) and I'll help you weigh your exact choice!"
+        )
+        return reply, [
+            "Joining an early-stage startup vs big tech?",
+            "How to validate my startup idea cheaply?",
+            "How do I maximize my job placement odds?",
+        ]
+
+    # 2. Career Dilemma: Masters / Higher Studies vs Job, Service vs Product, Switching domains
+    if any(
+        k in ql
+        for k in (
+            "masters",
+            "ms vs",
+            "mba",
+            "gate",
+            "higher studies",
+            "service based",
+            "product based",
+            "freelanc",
+            "switch career",
+            "stuck",
+            "confused",
+            "burnout",
+            "stress",
+            "motivat",
+            "reject",
+        )
+    ):
+        reply = (
+            "That's a super common crossroads—let's break it down practically instead of overthinking:\n\n"
+            "• **Separate reversible decisions from permanent ones:** Taking a 1-year job, trying freelancing, or applying to roles is reversible; locking into heavy tuition debt without clarity is harder to undo.\n"
+            f"• **Use a 90-day experiment:** Focus on shipping 1 real project in {lead_skill}, applying consistently to targeted roles, and tracking interviews vs rejections.\n"
+            "• **Protect momentum:** Consistency (2 focused hours daily) beats bursts of 12-hour panic followed by burnout.\n\n"
+            "Share a bit more about the two options you're torn between—timeline, budget, or current offer—and I'll give you a concrete pros/cons comparison."
+        )
+        return reply, [
+            "Compare Masters abroad vs gaining work experience",
+            "How to recover from interview rejections?",
+            "Build a focused 30-day action plan",
+        ]
+
+    # 3. Soft skills in CV / Resume
     if any(
         k in ql
         for k in (
@@ -241,21 +345,20 @@ def _smart_career_coach_fallback(
         )
     ):
         buzz_note = (
-            "I noticed generic phrases like 'team player' or 'good communication' often get ignored by recruiters unless you prove them inside your experience or projects. "
+            "Generic phrases like 'team player' or 'good communication' get skimmed past unless you prove them inside your bullets. "
             if cv_sig["has_soft_buzzwords"]
-            else "Recruiters rarely trust a plain list like 'Communication, Teamwork' on its own—they look for proof inside your project and experience bullets. "
+            else "Recruiters rarely trust a standalone list like 'Communication, Teamwork'—they look for proof inside your project and work bullets. "
         )
         reply = (
             f"Great question! {buzz_note}"
-            f"Here is the easiest way to make your soft skills stand out for {role_label}:\n\n"
-            "1. **Replace standalone labels with evidence** (Action + Context + Outcome):\n"
-            f'• Weak: "Good communication and teamwork skills"\n'
-            f'• Strong: "Collaborated with 3 teammates using Git reviews and sprint standups to ship a {lead_skill} feature 2 weeks ahead of deadline"\n\n'
-            "2. **Show ownership & problem-solving in projects:**\n"
-            f'• Weak: "Worked on {second_skill} project"\n'
-            '• Strong: "Owned API debugging and wrote clear architecture docs that helped onboard new contributors smoothly"\n\n'
-            "3. **Keep a compact, specific Skills line** (only if relevant, e.g., Cross-Functional Collaboration, Technical Documentation, Agile Sprint Delivery, Stakeholder Communication).\n\n"
-            "If you paste 1 or 2 bullets from your current CV here, I can rewrite them for you right now!"
+            f"Here is how to make soft skills stand out for {role_label}:\n\n"
+            "1. **Replace labels with evidence (Action + Context + Outcome):**\n"
+            "• Weak: Good communication and teamwork skills\n"
+            f"• Strong: Collaborated with 3 teammates via Git reviews and sprint standups to ship a {lead_skill} module 2 weeks ahead of deadline\n\n"
+            "2. **Show ownership in projects:**\n"
+            f"• Weak: Worked on {second_skill} project\n"
+            "• Strong: Owned API debugging and wrote clear architecture docs that cut onboarding time for teammates\n\n"
+            "Paste 1 or 2 bullets from your current CV here and I'll rewrite them cleanly for you!"
         )
         return reply, [
             "Rewrite one of my project bullets",
@@ -263,7 +366,7 @@ def _smart_career_coach_fallback(
             "What soft skills do recruiters test in interviews?",
         ]
 
-    # 2. Resume formatting / summary / bullets / projects / ATS optimization
+    # 4. Resume formatting / summary / bullets / projects / ATS optimization
     if any(
         k in ql
         for k in (
@@ -284,24 +387,21 @@ def _smart_career_coach_fallback(
         )
     ) and not any(k in ql for k in ("salary", "package", "ctc", "pay", "interview")):
         metric_tip = (
-            "Your CV already includes some measurable numbers—double down on them at the start of each bullet."
+            "Your CV already shows some measurable numbers—keep leading bullets with them."
             if cv_sig["has_numbers"]
-            else "Right now your CV could use more measurable outcomes (latency %, users served, accuracy, or hours saved) so recruiters immediately feel the impact."
+            else "Adding measurable outcomes (latency %, users served, accuracy, or hours saved) will immediately boost recruiter impact."
         )
-        link_tip = ""
-        if not cv_sig["has_github"]:
-            link_tip = " Also add a clickable GitHub link next to your top 2 projects so hiring managers can verify your code in 10 seconds."
         gap_hint = (
-            f" Naturally weave missing keywords like {', '.join(missing[:3])} only where you genuinely used them."
+            f" Naturally include {', '.join(missing[:3])} only where you actually built something with them."
             if missing
             else ""
         )
         reply = (
-            f"To make your CV noticeably stronger for {role_label}, focus on three high-leverage upgrades:\n\n"
-            f"1. **Lead with impact, not duties (XYZ formula):** Start bullets with strong verbs (*Built, Reduced, Automated, Designed*) and follow *'Accomplished X as measured by Y by doing Z'*. {metric_tip}\n"
-            f"2. **Tailor your top 3-line Summary:** Mention your core strengths ({', '.join(matched[:4]) if matched else lead_skill}) and the exact kind of problems you solve.{gap_hint}\n"
-            f"3. **ATS readability:** Stick to a clean single-column layout, standard headings (*Experience, Projects, Skills, Education*), and avoid tables or icons inside text.{link_tip}\n\n"
-            "Want to paste your Summary or a Project description so we can polish it together?"
+            f"To level up your CV for {role_label}, focus on three high-impact changes:\n\n"
+            f"1. **XYZ Impact Bullets:** Start each bullet with a strong action verb (Built, Reduced, Automated) and follow Accomplished X as measured by Y by doing Z. {metric_tip}\n"
+            f"2. **Sharp 3-line Summary:** Highlight your strongest stack ({', '.join(matched[:4]) if matched else lead_skill}) and the problems you solve.{gap_hint}\n"
+            "3. **Clean ATS layout:** Single-column structure, standard headings (Experience, Projects, Skills, Education), and working GitHub links.\n\n"
+            "Paste any paragraph or bullet from your CV and I'll rewrite it line by line!"
         )
         return reply, [
             "How do I quantify a college project?",
@@ -309,7 +409,7 @@ def _smart_career_coach_fallback(
             "Check my missing skills priority",
         ]
 
-    # 3. Placement score / why is my score X%
+    # 5. Placement score / why is my score X%
     if any(
         k in ql
         for k in (
@@ -331,19 +431,18 @@ def _smart_career_coach_fallback(
             else ""
         )
         matched_line = (
-            f"You already cover strong matches like {', '.join(matched[:5])}."
+            f"Strong matches found: {', '.join(matched[:5])}."
             if matched
-            else "Uploading or refreshing your CV text will give an exact skill-by-skill breakdown."
+            else "Upload your CV text for a skill-by-skill breakdown."
         )
         gap_line = (
-            f" The biggest boosters to raise this score are demonstrating hands-on work with {', '.join(missing[:3])}."
+            f" Highest-leverage gaps to close: {', '.join(missing[:3])}."
             if missing
-            else " Your core technical keyword alignment looks healthy—now focus on quantified impact and mock interview readiness."
+            else ""
         )
         reply = (
-            f"Your **{prob_str}** placement estimate for {role_label} reflects how closely your CV's verified skills, project depth, and profile signals align with real recruiter criteria.{driver_line}\n\n"
-            f"{matched_line}{gap_line}\n\n"
-            "Remember, an ATS/match score gets you shortlisted—your project depth and clarity in the interview are what win the offer."
+            f"Your **{prob_str}** placement estimate for {role_label} measures how closely your verified skills and CV signals match current recruiter expectations.{driver_line}\n\n"
+            f"{matched_line}{gap_line}"
         )
         return reply, [
             "Which skill gap should I close first?",
@@ -351,7 +450,7 @@ def _smart_career_coach_fallback(
             "Prep me for interviews at this company",
         ]
 
-    # 4. Salary / package / CTC / negotiation
+    # 6. Salary / package / CTC / negotiation
     if any(
         k in ql
         for k in ("salary", "package", "ctc", "compensation", "pay", "lpa", "negoti")
@@ -359,23 +458,23 @@ def _smart_career_coach_fallback(
         sal = ctx.get("salary_estimate") or {}
         sal_summary = sal.get("summary") if isinstance(sal, dict) else None
         sal_block = (
-            f"Based on the current market benchmark for {role_label}: **{sal_summary}**.\n\n"
+            f"Live market benchmark for {role_label}: **{sal_summary}**.\n\n"
             if sal_summary
-            else f"For {role_label}, compensation varies significantly by location, level (fresher vs. experienced), and base + bonus/equity split.\n\n"
+            else f"Compensation for {role_label} varies by city, company stage, and base + bonus/equity split.\n\n"
         )
         reply = (
-            f"{sal_block}When discussing compensation:\n"
-            "• Ask about the full breakdown (base pay, performance bonus, equity/RSUs, and relocation/benefits) before locking a number.\n"
-            "• Anchor on market ranges and your verified project/internship impact rather than past stipend alone.\n"
-            "• If you are early-career, prioritize roles with strong mentorship and production ownership—your second jump rewards that hugely."
+            f"{sal_block}**Negotiation tips:**\n"
+            "• Ask for the full fixed base vs variable/equity breakdown before committing.\n"
+            "• Anchor on market ranges and your real project impact rather than current stipend.\n"
+            "• Early career: high-ownership teams accelerate your year-2 compensation jump."
         )
         return reply, [
             "How should I answer expected CTC?",
-            "How can I raise my placement odds?",
             "Prepare me for HR negotiation",
+            "How can I raise my placement odds?",
         ]
 
-    # 5. Interview prep / questions / mock / HR / behavioral
+    # 7. Interview prep / DSA / mock / HR / behavioral
     if any(
         k in ql
         for k in (
@@ -391,11 +490,11 @@ def _smart_career_coach_fallback(
         )
     ):
         reply = (
-            f"Let's get you ready for {role_label} interviews! Hiring panels usually test three pillars:\n\n"
-            f"1. **Your CV deep-dive:** Expect them to pick your top project ({lead_skill}) and ask *why* you chose that architecture, trade-offs you faced, and one bug you solved.\n"
-            "2. **Role fundamentals & problem solving:** Practice explaining your thought process out loud before coding or answering—interviewers hire clarity as much as correctness.\n"
-            "3. **Behavioral / 'Tell me about yourself' (60–90 sec pitch):** Cover who you are today, 1–2 concrete builds/results, and why this team excites you.\n\n"
-            "Want to try answering *'Tell me about yourself'* or *'Walk me through your hardest project'* right here? I'll give you honest feedback!"
+            f"Let's prep for {role_label} interviews! Panels focus on three areas:\n\n"
+            f"1. **CV Deep-Dive:** Know the architecture, trade-offs, and one tough bug you fixed in your top {lead_skill} project.\n"
+            "2. **Problem Solving / DSA:** Talk through brute-force first, edge cases second, then optimize cleanly.\n"
+            "3. **60-Second Intro:** Who you are, 1–2 concrete builds with outcomes, and why this team.\n\n"
+            "Want to try answering Tell me about yourself right now? I'll critique it honestly."
         )
         return reply, [
             "Review my 'Tell me about yourself' pitch",
@@ -403,52 +502,31 @@ def _smart_career_coach_fallback(
             "How to handle a question I don't know?",
         ]
 
-    # 6. Skill gaps / roadmap / what to learn
+    # 8. Skill gaps / roadmap / what to learn
     if any(
         k in ql
         for k in ("gap", "learn", "roadmap", "skill", "missing", "course", "study")
     ):
         if missing:
             reply = (
-                f"Looking closely at your profile for {role_label}, your strongest foundation is already {', '.join(matched[:4]) if matched else 'on your CV'}. "
-                f"The most practical order to tackle your gaps ({', '.join(missing[:4])}) is:\n\n"
-                f"• **Start with {missing[0]}:** Spend 5–7 days building one small, real feature using {missing[0]} paired with {lead_skill}, then push it to GitHub with a clean README.\n"
+                f"For {role_label}, you already have {', '.join(matched[:4]) if matched else 'a solid start'}. "
+                f"Best order to close gaps ({', '.join(missing[:4])}):\n\n"
+                f"• **First ({missing[0]}):** Spend 5–7 days building one working feature using {missing[0]} + {lead_skill} and push it to GitHub.\n"
                 + (
-                    f"• **Next add {missing[1]}:** Integrate it into the same mini-project so your CV shows connected production thinking, not isolated tutorials.\n"
+                    f"• **Next ({missing[1]}):** Plug it into that same project so your CV demonstrates real system integration."
                     if len(missing) > 1
                     else ""
                 )
-                + "• **Skip passive certificate hoarding:** One working repo + 2 metric-driven CV bullets beats five watched courses every time."
             )
         else:
-            reply = (
-                f"You already have solid skill coverage for {role_label}! "
-                "To stand out further, pick one flagship project on your CV, add tests/deployment/metrics, and document architectural trade-offs clearly."
-            )
+            reply = f"Your core skill alignment for {role_label} looks solid! Focus on polishing one flagship deployed project with tests, metrics, and clean documentation."
         return reply, [
             "Suggest a weekend project for my top gap",
             "How to frame this skill on my CV?",
             "Practice interview questions now",
         ]
 
-    # 7. Cover letter / LinkedIn / job search / cold email / doubts
-    if any(
-        k in ql
-        for k in ("cover letter", "linkedin", "referral", "apply", "cold", "job search")
-    ):
-        reply = (
-            f"Applying smartly makes just as much difference as a polished CV for {role_label}:\n\n"
-            "• **Targeted applications over spray-and-pray:** Tailor the top 3 bullets and summary keywords to each JD.\n"
-            f"• **Short referral / recruiter message (3 sentences):** Who you are, 1 relevant achievement in {lead_skill}, and the specific role ID/link.\n"
-            "• **LinkedIn alignment:** Make sure your LinkedIn headline, GitHub pinned repos, and CV tell the exact same story."
-        )
-        return reply, [
-            "Write a short referral message for me",
-            "How to improve my CV summary?",
-            "How to prepare for screening calls?",
-        ]
-
-    # 8. Greeting / conversational catch-all / student doubts
+    # 9. Greeting
     if ql in {
         "hi",
         "hello",
@@ -460,38 +538,41 @@ def _smart_career_coach_fallback(
         "good evening",
     }:
         reply = (
-            f"Hey! Glad you're here. I've got your profile loaded for {role_label}"
-            + (
-                f" ({round(float(prob))}% current placement match)"
-                if prob is not None
-                else ""
-            )
-            + ". You can ask me literally anything—rewriting CV sections, soft skills, projects, why your score is what it is, salary expectations, or mock interview prep. What would help you most right now?"
+            f"Hey! I'm Tony. I've got your context loaded for {role_label}"
+            + (f" ({round(float(prob))}% current match)" if prob is not None else "")
+            + ". Ask me anything—career decisions (job vs startup, MS vs work), CV/soft skills, coding, or interview strategy!"
         )
         return reply, [
-            "How can I improve my soft skills in my CV?",
+            "Should I take a job or build a startup?",
+            "How can I improve soft skills in my CV?",
             "Why is my placement score at this level?",
-            "Quiz me on my CV projects",
         ]
 
-    # 9. General open-ended student doubt handler
-    recent_user = [m["content"] for m in history if m.get("role") == "user"]
-    continuity = "Building on what we were discussing, " if len(recent_user) > 0 else ""
+    # 10. Arbitrary open-ended questions when running WITHOUT a live LLM API key
     reply = (
-        f'{continuity}here is how I\'d approach your question (*"{ _clean_text(q, 90) }"*) as a recruiter coaching you for {role_label}:\n\n'
-        "• **Focus on clarity & proof:** Whatever section or topic you're working on, hiring managers look for concrete examples—what problem existed, what *you* specifically did, and what measurable result followed.\n"
-        f"• **Connect it back to your strengths:** Anchor your answer or CV update around your verified strengths ({', '.join(matched[:3]) if matched else 'your core technical skills'}) and the actual needs of {role_label}.\n\n"
-        "Share a bit more detail (for example, paste a paragraph from your CV or tell me the exact confusion you're facing) and I'll walk through it step by step with you!"
+        f"Right now TonyCV's live GPT/Claude/Gemini API key isn't connected on the server yet, "
+        f'so I can\'t run full open-ended generative reasoning on "{ _clean_text(q, 80) }" like ChatGPT/Claude/Gemini.\n\n'
+        "**What I can already help with immediately here:**\n"
+        "• Career decisions (e.g., job vs startup, MS vs job, service vs product)\n"
+        "• CV & soft-skill bullet rewrites, ATS score breakdown, missing skills & salary benchmarks\n"
+        "• Mock interview strategy & STAR answers\n\n"
+        "**To unlock full ChatGPT / Claude / Gemini answers for every topic:** add one API key in Vercel (`GEMINI_API_KEY` from Google AI Studio free tier, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, or verify Vercel AI Gateway)."
     )
     return reply, [
-        "Paste a CV bullet for me to improve",
-        "Ask about soft skills or summary",
-        "Practice an interview question",
+        "Should I take a job or build a startup?",
+        "How to improve soft skills in my CV?",
+        "Why is my placement score at this level?",
     ]
 
 
 def _default_followups(message: str) -> list[str]:
     ql = (message or "").lower()
+    if "startup" in ql or "job" in ql:
+        return [
+            "Compare early-stage startup vs big tech",
+            "How to validate an idea while working a job?",
+            "Optimize my CV for product startups",
+        ]
     if "soft" in ql or "bullet" in ql or "cv" in ql or "resume" in ql:
         return [
             "Rewrite one of my CV bullets",
@@ -517,14 +598,15 @@ async def generate_recruiter_chat_reply(
     history: list[dict[str, str]] | None = None,
     context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate a GPT-powered, human-like conversational reply grounded in student CV context."""
+    """Generate a live LLM conversational reply (GPT/Claude/Gemini/Gateway) or contextual fallback."""
     ctx = context or {}
     clean_msg = (message or "").strip()
     if not clean_msg:
         return {
-            "reply": "Hey! Ask me anything about your CV, soft skills, projects, target role, or interview prep.",
+            "reply": "Hey! Ask me anything—CV improvements, coding doubts, job vs startup decisions, salary, or interview prep.",
             "provider": "tony-coach",
-            "model": "contextual",
+            "model": "contextual-career-coach",
+            "mode": "offline-coach",
             "suggested_followups": _default_followups(""),
         }
 
@@ -538,7 +620,6 @@ async def generate_recruiter_chat_reply(
         if content:
             normalized_history.append({"role": role, "content": content[:2000]})
 
-    # Ensure current user turn is at the end without duplicating if caller appended it
     if (
         not normalized_history
         or normalized_history[-1]["role"] != "user"
@@ -551,7 +632,7 @@ async def generate_recruiter_chat_reply(
     system_prompt = _build_system_prompt(ctx)
     llm_messages = [{"role": "system", "content": system_prompt}, *convo]
 
-    # 1. Primary: OpenAI GPT model (configurable via OPENAI_CHAT_MODEL / OPENAI_MODEL / OPENAI_BASE_URL)
+    # 1. OpenAI GPT
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
     if openai_key:
         openai_base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
@@ -569,15 +650,40 @@ async def generate_recruiter_chat_reply(
                 "reply": reply,
                 "provider": "openai",
                 "model": openai_model,
+                "mode": "live-llm",
                 "suggested_followups": _default_followups(clean_msg),
             }
 
-    # 2. Vercel AI Gateway (GPT routing)
-    gateway_key = os.getenv("AI_GATEWAY_API_KEY", "").strip()
+    # 2. Anthropic Claude
+    claude_reply, claude_model = await _call_anthropic_chat(system_prompt, convo)
+    if claude_reply:
+        return {
+            "reply": claude_reply,
+            "provider": "anthropic",
+            "model": claude_model,
+            "mode": "live-llm",
+            "suggested_followups": _default_followups(clean_msg),
+        }
+
+    # 3. Google Gemini
+    gemini_reply, gemini_model = await _call_gemini_chat(system_prompt, convo)
+    if gemini_reply:
+        return {
+            "reply": gemini_reply,
+            "provider": "gemini",
+            "model": gemini_model,
+            "mode": "live-llm",
+            "suggested_followups": _default_followups(clean_msg),
+        }
+
+    # 4. Vercel AI Gateway (AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN on https://ai-gateway.vercel.sh/v1)
+    gateway_key = (
+        os.getenv("AI_GATEWAY_API_KEY") or os.getenv("VERCEL_OIDC_TOKEN") or ""
+    ).strip()
     if gateway_key:
         gw_model = os.getenv("AI_GATEWAY_MODEL", "openai/gpt-4o-mini").strip()
         reply = await _call_gpt_compatible(
-            base_url="https://ai-gateway.vercel.app/v1",
+            base_url="https://ai-gateway.vercel.sh/v1",
             api_key=gateway_key,
             model=gw_model,
             messages=llm_messages,
@@ -587,29 +693,11 @@ async def generate_recruiter_chat_reply(
                 "reply": reply,
                 "provider": "vercel-ai-gateway",
                 "model": gw_model,
+                "mode": "live-llm",
                 "suggested_followups": _default_followups(clean_msg),
             }
 
-    # 3. OpenRouter (GPT-4o-mini / free Llama fallback)
-    or_key = os.getenv("OPENROUTER_API_KEY", "").strip()
-    if or_key:
-        or_model = os.getenv("OPENROUTER_CHAT_MODEL", "openai/gpt-4o-mini").strip()
-        reply = await _call_gpt_compatible(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=or_key,
-            model=or_model,
-            messages=llm_messages,
-            extra_headers={"X-Title": "TonyCV-Recruiter-Chat"},
-        )
-        if reply:
-            return {
-                "reply": reply,
-                "provider": "openrouter",
-                "model": or_model,
-                "suggested_followups": _default_followups(clean_msg),
-            }
-
-    # 4. Groq fast chat fallback
+    # 5. Groq (Llama 3.3 70B fast free-tier fallback)
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     if groq_key:
         groq_model = os.getenv("GROQ_CHAT_MODEL", "llama-3.3-70b-versatile").strip()
@@ -624,24 +712,36 @@ async def generate_recruiter_chat_reply(
                 "reply": reply,
                 "provider": "groq",
                 "model": groq_model,
+                "mode": "live-llm",
                 "suggested_followups": _default_followups(clean_msg),
             }
 
-    # 5. Gemini chat fallback
-    gemini_reply, gemini_model = await _call_gemini_chat(system_prompt, convo)
-    if gemini_reply:
-        return {
-            "reply": gemini_reply,
-            "provider": "gemini",
-            "model": gemini_model,
-            "suggested_followups": _default_followups(clean_msg),
-        }
+    # 6. OpenRouter fallback
+    or_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if or_key:
+        or_model = os.getenv("OPENROUTER_CHAT_MODEL", "openai/gpt-4o-mini").strip()
+        reply = await _call_gpt_compatible(
+            base_url="https://openrouter.ai/api/v1",
+            api_key=or_key,
+            model=or_model,
+            messages=llm_messages,
+            extra_headers={"X-Title": "TonyCV-AI-Assistant"},
+        )
+        if reply:
+            return {
+                "reply": reply,
+                "provider": "openrouter",
+                "model": or_model,
+                "mode": "live-llm",
+                "suggested_followups": _default_followups(clean_msg),
+            }
 
-    # 6. Smart, human-tone contextual career coach fallback (offline / unkeyed env)
+    # 7. Offline Contextual Career Coach fallback
     fallback_reply, followups = _smart_career_coach_fallback(clean_msg, convo, ctx)
     return {
         "reply": fallback_reply,
         "provider": "tony-coach",
         "model": "contextual-career-coach",
+        "mode": "offline-coach",
         "suggested_followups": followups,
     }
