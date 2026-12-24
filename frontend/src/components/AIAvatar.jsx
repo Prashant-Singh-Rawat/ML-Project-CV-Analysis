@@ -1,245 +1,423 @@
-import React, { useState, useEffect } from 'react';
-import { FiMessageSquare, FiX, FiVolume2, FiMic, FiMicOff, FiSend } from 'react-icons/fi';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  FiMessageSquare,
+  FiX,
+  FiVolume2,
+  FiVolumeX,
+  FiMic,
+  FiMicOff,
+  FiSend,
+  FiRefreshCw,
+} from 'react-icons/fi';
+import api from '../services/api';
 
-const AIAvatar = ({ placement_probability, result }) => {
+const INITIAL_FOLLOWUPS = [
+  'How can I improve soft skills in my CV?',
+  'Explain my placement score breakdown',
+  'Rewrite my project bullets for impact',
+];
+
+function formatInlineBold(line, keyPrefix) {
+  const parts = String(line).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-${idx}`} className="font-semibold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
+  });
+}
+
+function MessageContent({ text }) {
+  const lines = String(text || '').split('\n');
+  return (
+    <div className="space-y-1.5 leading-relaxed">
+      {lines.map((line, idx) =>
+        line.trim() === '' ? (
+          <div key={idx} className="h-1" />
+        ) : (
+          <p key={idx}>{formatInlineBold(line, idx)}</p>
+        )
+      )}
+    </div>
+  );
+}
+
+const AIAvatar = ({ placement_probability = 0, missing_skills = [], result = {} }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [speechSupported] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
+  );
+  const [isListening, setIsListening] = useState(false);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [isListening, setIsListening] = useState(false);
+  const [followups, setFollowups] = useState(INITIAL_FOLLOWUPS);
+  const [activeModelLabel, setActiveModelLabel] = useState('GPT Career Coach');
+  const [lastFailedPrompt, setLastFailedPrompt] = useState('');
 
-  // Speech Recognition Setup
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const recognition = SpeechRecognition ? new SpeechRecognition() : null;
+  const messagesEndRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const sendMessageRef = useRef(null);
 
-  if (recognition) {
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
-  }
+  const scrollToBottom = useCallback(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, []);
 
-  const speak = (text) => {
-    if ('speechSynthesis' in window) {
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isTyping, isOpen, scrollToBottom]);
+
+  const speak = useCallback(
+    (text) => {
+      if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const plain = String(text || '').replace(/\*\*/g, '');
+        const utterance = new SpeechSynthesisUtterance(plain);
+        utterance.rate = 1.02;
+        utterance.onstart = () => setSpeaking(true);
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        setSpeaking(false);
+      }
+    },
+    [voiceEnabled]
+  );
+
+  useEffect(() => {
+    if (!voiceEnabled && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.05;
-      utterance.pitch = 1.1;
-      
-      // Select a premium sounding voice if available
-      const voices = window.speechSynthesis.getVoices();
-      const preferredVoice = voices.find(v => v.name.includes('Google') || v.name.includes('Female')) || voices[0];
-      if (preferredVoice) utterance.voice = preferredVoice;
-
-      window.speechSynthesis.speak(utterance);
-      setSpeaking(true);
-      utterance.onend = () => setSpeaking(false);
+      setSpeaking(false);
     }
-  };
+  }, [voiceEnabled]);
 
   useEffect(() => {
     if (isOpen && messages.length === 0) {
-      const initialMsgs = [
-        { role: 'ai', text: `Hello! I'm Tony, your AI Recruiter. I've analyzed your profile and I'm ready to help you prepare for your target company.` },
-        { role: 'ai', text: `You have a ${Math.round(placement_probability)}% chance of placement. ${placement_probability > 70 ? "That's quite competitive!" : "There is definitely room for improvement."}` }
-      ];
-      
-      let delay = 0;
-      initialMsgs.forEach((m) => {
-        setTimeout(() => {
-          setMessages(prev => [...prev, m]);
-          speak(m.text);
-        }, delay);
-        delay += 2500;
-      });
+      const prob = Math.round(Number(placement_probability || result?.placement_probability || 0));
+      const role = result?.target_role || result?.jd_context?.matched_role || 'your target role';
+      const company = result?.target_company || result?.jd_context?.company || '';
+      const targetText = company ? `${role} at ${company}` : role;
+      const probText =
+        prob > 0
+          ? ` Your current placement match for ${targetText} is ${prob}%.`
+          : '';
+      const welcome =
+        `Hi! I'm Tony, your AI Recruiter & Career Coach.${probText} Ask me any question about your CV, soft skills, projects, salary, ATS score, or interview prep—I'm here to help.`;
+      setMessages([{ role: 'ai', text: welcome }]);
     }
-   
-  }, [isOpen, messages.length, placement_probability]);
+  }, [isOpen, messages.length, placement_probability, result]);
 
-  const startListening = () => {
-    if (!recognition) {
-      alert("Speech recognition is not supported in this browser.");
-      return;
-    }
-    
-    setIsListening(true);
-    recognition.start();
+  const buildChatContext = useCallback(() => {
+    return {
+      cv_text: result?.cv_text || '',
+      placement_probability: placement_probability ?? result?.placement_probability ?? 0,
+      skill_match_pct: result?.skill_match_pct,
+      target_company: result?.target_company || result?.jd_context?.company || '',
+      target_role: result?.target_role || result?.jd_context?.matched_role || '',
+      matched_skills: result?.matched_skills || [],
+      missing_skills:
+        (result?.missing_skills && result.missing_skills.length > 0
+          ? result.missing_skills
+          : missing_skills) || [],
+      score_explanation: result?.score_explanation || [],
+      ats_breakdown: result?.ats_breakdown || {},
+      salary_estimate: result?.salary_estimate || {},
+      jd_context: result?.jd_context || {},
+    };
+  }, [missing_skills, placement_probability, result]);
 
+  const handleSendMessage = useCallback(
+    async (e, overrideText = null) => {
+      if (e) e.preventDefault();
+      const textToSend = (overrideText ?? inputText).trim();
+      if (!textToSend || isTyping) return;
+
+      const userMsg = { role: 'user', text: textToSend };
+      const historyForApi = messages.slice(-10).map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      }));
+
+      setMessages((prev) => [...prev, userMsg]);
+      if (!overrideText) setInputText('');
+      setLastFailedPrompt('');
+      setIsTyping(true);
+
+      try {
+        const { data } = await api.post(
+          '/features/chat',
+          {
+            message: textToSend,
+            history: historyForApi,
+            context: buildChatContext(),
+          },
+          { timeout: 35000 }
+        );
+
+        const replyText =
+          data?.reply ||
+          'I could not generate a complete answer right now. Please try rephrasing your question.';
+        setMessages((prev) => [...prev, { role: 'ai', text: replyText }]);
+        if (Array.isArray(data?.suggested_followups) && data.suggested_followups.length > 0) {
+          setFollowups(data.suggested_followups);
+        }
+        if (data?.provider === 'openai' && data?.model) {
+          setActiveModelLabel(`GPT (${data.model})`);
+        } else if (data?.provider && data?.model && data.provider !== 'tony-coach') {
+          setActiveModelLabel(`${data.provider} • ${data.model}`);
+        } else {
+          setActiveModelLabel('Tony Career Coach');
+        }
+        speak(replyText);
+      } catch {
+        setLastFailedPrompt(textToSend);
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'ai',
+            text: "Sorry, I hit a brief connection issue reaching the AI server. Click retry below or send your question again!",
+            isError: true,
+          },
+        ]);
+      } finally {
+        setIsTyping(false);
+      }
+    },
+    [buildChatContext, inputText, isTyping, messages, speak]
+  );
+
+  useEffect(() => {
+    sendMessageRef.current = handleSendMessage;
+  }, [handleSendMessage]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) return undefined;
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = false;
     recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      setInputText(transcript);
+      const transcript = event.results?.[0]?.[0]?.transcript || '';
       setIsListening(false);
-      // Automatically send if clear
-      setTimeout(() => handleSendMessage(null, transcript), 500);
-    };
-
-    recognition.onerror = (event) => {
-      console.error("Speech recognition error", event.error);
-      setIsListening(false);
-    };
-
-    recognition.onend = () => {
-      setIsListening(false);
-    };
-  };
-
-
-
-  const handleSendMessage = (e, overrideText = null) => {
-    if (e) e.preventDefault();
-    const textToSend = overrideText || inputText;
-    if (!textToSend.trim()) return;
-
-    const userMsg = { role: 'user', text: textToSend };
-    setMessages(prev => [...prev, userMsg]);
-    setInputText('');
-    setIsTyping(true);
-
-    // AI Response Logic (Deeply coupled with project results)
-    setTimeout(() => {
-      let responseText = "";
-      const input = textToSend.toLowerCase();
-      const { matched_skills, missing_skills, extracted_entities, market_pulse_adjustments } = result;
-
-      if (input.includes('skill') || input.includes('improve') || input.includes('gap')) {
-        if (missing_skills.length > 0) {
-          responseText = `I've identified ${missing_skills.length} critical skill gaps. You should prioritize ${missing_skills[0]} immediately. Check out the resources in your personalized roadmap below!`;
-        } else {
-          responseText = "Your technical skill set is phenomenal. It perfectly aligns with the industry benchmark for a top-tier engineer.";
-        }
-      } 
-      else if (input.includes('company') || input.includes('chance') || input.includes('target')) {
-        responseText = `For your target company, your probability stands at ${Math.round(placement_probability)}%. ${placement_probability > 80 ? "You're in the green zone!" : "We need to bridge some gaps to get you into the high-probability tier."}`;
-      } 
-      else if (input.includes('entity') || input.includes('organization') || input.includes('work')) {
-        const orgs = extracted_entities?.organizations || [];
-        if (orgs.length > 0) {
-          responseText = `I noticed you've worked with or been involved with ${orgs.slice(0, 2).join(' and ')}. That's a great highlight for your resume!`;
-        } else {
-          responseText = "I couldn't find many major organizations in your resume. Adding specific company names or projects can help my NLP engine rank you higher.";
-        }
+      if (transcript.trim()) {
+        setInputText(transcript);
+        sendMessageRef.current?.(null, transcript);
       }
-      else if (input.includes('market') || input.includes('trend')) {
-        const trending = market_pulse_adjustments?.trending_matched || "None";
-        responseText = `Live market data shows ${trending} is in high demand right now. Since you have this in your CV, you're currently getting a profile boost!`;
-      }
-      else if (input.includes('hello') || input.includes('hi') || input.includes('tony')) {
-        responseText = "Hello! I'm Tony. I can help you decode your CV performance, explain your placement probability, or guide you through your skill roadmap. What's on your mind?";
-      } 
-      else {
-        responseText = `Interesting question. Looking at your ${matched_skills.length} matched skills, I'd say you're strongest in ${matched_skills[0] || 'your core projects'}. Do you want to know how to leverage that in an interview?`;
-      }
+    };
+    recognition.onerror = () => setIsListening(false);
+    recognition.onend = () => setIsListening(false);
+    recognitionRef.current = recognition;
 
-      setMessages(prev => [...prev, { role: 'ai', text: responseText }]);
-      speak(responseText);
-      setIsTyping(false);
-    }, 1200);
-  };
+    return () => {
+      try {
+        recognition.abort();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
 
   const toggleAvatar = () => {
-    if (isOpen) {
-      window.speechSynthesis?.cancel();
+    if (isOpen && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
       setSpeaking(false);
-    } else {
-      setSpeaking(true);
     }
-    setIsOpen(!isOpen);
+    setIsOpen((prev) => !prev);
+  };
+
+  const startListening = () => {
+    if (!recognitionRef.current) return;
+    if (isListening) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+    try {
+      setIsListening(true);
+      recognitionRef.current.start();
+    } catch {
+      setIsListening(false);
+    }
   };
 
   return (
     <>
-      {/* Floating Orb Button */}
       {!isOpen && (
-        <button 
+        <button
+          type="button"
           onClick={toggleAvatar}
-          className="fixed bottom-6 right-6 w-16 h-16 rounded-full bg-gradient-to-tr from-violet-600 to-fuchsia-500 shadow-[0_0_30px_rgba(139,92,246,0.5)] z-40 flex items-center justify-center hover:scale-110 transition-transform group"
+          aria-label="Open AI Recruiter Chat"
+          className="fixed bottom-6 right-6 w-14 h-14 rounded-full bg-gradient-to-tr from-violet-600 to-fuchsia-600 text-white shadow-[0_8px_30px_rgba(124,58,237,0.45)] z-50 flex items-center justify-center hover:scale-110 transition-transform group"
         >
-          <div className="absolute inset-0 rounded-full border border-white/30 animate-ping opacity-50"></div>
-          <FiVolume2 className="text-slate-800 relative z-10" size={24} />
-          
-          <div className="absolute right-full mr-4 bg-black/80 backdrop-blur text-slate-800 text-xs px-3 py-1.5 rounded-lg whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity border border-slate-200">
-            Talk to AI Recruiter
-          </div>
+          <span className="absolute inset-0 rounded-full border border-white/40 animate-ping opacity-40" />
+          <FiMessageSquare className="relative z-10" size={22} />
+          <span className="absolute right-full mr-3 bg-slate-900 text-white text-xs px-3 py-1.5 rounded-lg whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-lg pointer-events-none">
+            Ask Tony (AI Coach)
+          </span>
         </button>
       )}
 
-      {/* Avatar Dialog UI */}
       {isOpen && (
-        <div className="fixed bottom-6 right-6 w-80 md:w-96 glass-card p-0 overflow-hidden z-50 shadow-2xl border border-white/20 animate-fade-in-up">
+        <div className="fixed bottom-5 right-4 sm:right-6 w-[calc(100vw-2rem)] sm:w-[400px] bg-white rounded-2xl overflow-hidden z-50 shadow-2xl border border-slate-200 flex flex-col max-h-[82vh] animate-fade-in-up">
           {/* Header */}
-          <div className="bg-gradient-to-r from-violet-900/50 to-fuchsia-900/50 p-4 border-b border-slate-200 flex justify-between items-center relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-fuchsia-500/20 blur-[50px] rounded-full"></div>
+          <div className="bg-gradient-to-r from-violet-700 via-purple-700 to-fuchsia-600 p-4 text-white flex justify-between items-center relative">
             <div className="flex items-center gap-3 relative z-10">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-500 p-0.5">
-                <div className="w-full h-full bg-black rounded-full flex items-center justify-center relative overflow-hidden">
-                  <div className={`w-full h-full bg-slate-200 rounded-full ${speaking ? 'animate-pulse scale-150' : ''} transition-all duration-300`}></div>
-                  <div className="absolute w-4 h-4 bg-white rounded-full shadow-[0_0_10px_white]"></div>
+              <div className="w-10 h-10 rounded-full bg-white/20 p-0.5 flex-shrink-0">
+                <div className="w-full h-full bg-slate-950 rounded-full flex items-center justify-center relative overflow-hidden">
+                  <div
+                    className={`w-4 h-4 bg-white rounded-full shadow-[0_0_12px_white] ${
+                      speaking ? 'animate-pulse scale-125' : ''
+                    } transition-transform`}
+                  />
                 </div>
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-800">Autonomous AI Recruiter</h3>
-                <p className="text-[10px] text-emerald-400 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                  Online
+                <h3 className="text-sm font-bold text-white leading-tight">
+                  Tony — AI Career Coach
+                </h3>
+                <p className="text-[11px] text-emerald-200 flex items-center gap-1.5 mt-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                  <span>{activeModelLabel}</span>
                 </p>
               </div>
             </div>
-            <button onClick={toggleAvatar} className="text-slate-500 hover:text-slate-800 relative z-10">
-              <FiX size={20} />
-            </button>
+
+            <div className="flex items-center gap-2 relative z-10">
+              <button
+                type="button"
+                onClick={() => setVoiceEnabled((v) => !v)}
+                title={voiceEnabled ? 'Mute voice reply' : 'Read replies aloud'}
+                aria-label={voiceEnabled ? 'Mute voice reply' : 'Enable voice reply'}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                {voiceEnabled ? <FiVolume2 size={16} /> : <FiVolumeX size={16} />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleAvatar}
+                aria-label="Close AI Recruiter Chat"
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+              >
+                <FiX size={18} />
+              </button>
+            </div>
           </div>
 
-          {/* Dialogue Area */}
-          <div className="flex-1 overflow-y-auto p-4 bg-slate-50 space-y-4 max-h-[350px] scrollbar-hide">
+          {/* Conversation History */}
+          <div className="flex-1 overflow-y-auto p-4 bg-slate-50 space-y-3 min-h-[260px] max-h-[380px]">
             {messages.map((m, i) => (
-              <div key={i} className={`flex gap-3 animate-fade-in-up ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
-                <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center text-[10px] font-bold ${m.role === 'ai' ? 'bg-violet-600 shadow-[0_0_10px_rgba(139,92,246,0.5)]' : 'bg-fuchsia-600 shadow-[0_0_10px_rgba(217,70,239,0.5)]'}`}>
+              <div
+                key={i}
+                className={`flex gap-2.5 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}
+              >
+                <div
+                  className={`w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center text-[10px] font-bold text-white shadow-sm ${
+                    m.role === 'ai' ? 'bg-violet-600' : 'bg-fuchsia-600'
+                  }`}
+                >
                   {m.role === 'ai' ? 'AI' : 'YOU'}
                 </div>
-                <div className={`p-3 rounded-2xl text-sm text-slate-800 shadow-lg max-w-[80%] ${
-                  m.role === 'ai' 
-                    ? 'bg-slate-100 border border-slate-200 rounded-tl-sm' 
-                    : 'bg-violet-600/40 border border-slate-200 rounded-tr-sm'
-                }`}>
-                  {m.text}
+                <div
+                  className={`px-3.5 py-2.5 rounded-2xl text-[13px] shadow-sm max-w-[82%] ${
+                    m.role === 'ai'
+                      ? 'bg-white border border-slate-200 text-slate-800 rounded-tl-sm'
+                      : 'bg-violet-600 text-white rounded-tr-sm'
+                  }`}
+                >
+                  {m.role === 'ai' ? <MessageContent text={m.text} /> : m.text}
                 </div>
               </div>
             ))}
-            
+
+            {lastFailedPrompt && !isTyping && (
+              <div className="flex justify-start pl-9">
+                <button
+                  type="button"
+                  onClick={() => handleSendMessage(null, lastFailedPrompt)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200 px-3 py-1.5 rounded-lg transition-colors"
+                >
+                  <FiRefreshCw size={12} />
+                  Retry last question
+                </button>
+              </div>
+            )}
+
             {isTyping && (
-              <div className="flex gap-3 animate-pulse">
-                <div className="w-8 h-8 rounded-full bg-violet-600/20 flex-shrink-0 flex items-center justify-center text-[10px]">...</div>
-                <div className="bg-slate-50 border border-slate-200 p-3 rounded-2xl rounded-tl-sm">
-                  <div className="flex gap-1">
-                    <div className="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce"></div>
-                    <div className="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce delay-75"></div>
-                    <div className="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce delay-150"></div>
+              <div className="flex gap-2.5 items-center">
+                <div className="w-7 h-7 rounded-full bg-violet-100 text-violet-700 flex-shrink-0 flex items-center justify-center text-[10px] font-bold">
+                  AI
+                </div>
+                <div className="bg-white border border-slate-200 px-3.5 py-2.5 rounded-2xl rounded-tl-sm shadow-sm">
+                  <div className="flex gap-1 items-center h-4">
+                    <div className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce" />
+                    <div className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce [animation-delay:120ms]" />
+                    <div className="w-1.5 h-1.5 bg-violet-400 rounded-full animate-bounce [animation-delay:240ms]" />
                   </div>
                 </div>
               </div>
             )}
+            <div ref={messagesEndRef} />
           </div>
 
+          {/* Suggested Follow-up Prompts */}
+          {followups.length > 0 && !isTyping && (
+            <div className="px-3 py-2 bg-white border-t border-slate-100 flex gap-1.5 overflow-x-auto scrollbar-hide">
+              {followups.slice(0, 3).map((prompt, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleSendMessage(null, prompt)}
+                  className="text-[11px] font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200/80 rounded-full px-2.5 py-1 whitespace-nowrap transition-colors flex-shrink-0"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Chat Input */}
-          <form onSubmit={handleSendMessage} className="p-3 bg-slate-50 border-t border-slate-200 flex gap-2">
-            <button 
-              type="button"
-              // eslint-disable-next-line react-hooks/immutability
-              onClick={startListening}
-              className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all ${isListening ? 'bg-red-500 animate-pulse' : 'bg-slate-50 text-slate-500 hover:text-slate-800 hover:bg-slate-100'}`}
-            >
-              {isListening ? <FiMicOff size={18} /> : <FiMic size={18} />}
-            </button>
-            <input 
+          <form onSubmit={handleSendMessage} className="p-3 bg-white border-t border-slate-200 flex gap-2">
+            {speechSupported && (
+              <button
+                type="button"
+                onClick={startListening}
+                aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all flex-shrink-0 ${
+                  isListening
+                    ? 'bg-red-500 text-white animate-pulse'
+                    : 'bg-slate-100 text-slate-600 hover:text-slate-900 hover:bg-slate-200'
+                }`}
+              >
+                {isListening ? <FiMicOff size={18} /> : <FiMic size={18} />}
+              </button>
+            )}
+            <input
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={isListening ? "Listening..." : "Ask Tony about your CV..."}
-              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2 text-xs text-slate-800 focus:outline-none focus:border-violet-500/50 transition-colors"
+              placeholder={isListening ? 'Listening...' : 'Ask Tony any doubt about your CV...'}
+              disabled={isTyping}
+              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-violet-500 transition-colors"
             />
-            <button 
+            <button
               type="submit"
-              className="w-10 h-10 rounded-xl bg-violet-600 flex items-center justify-center text-slate-800 hover:bg-violet-500 transition-colors shadow-lg shadow-violet-600/20"
+              disabled={isTyping || !inputText.trim()}
+              aria-label="Send message"
+              className="w-10 h-10 rounded-xl bg-violet-600 flex items-center justify-center text-white hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-md shadow-violet-600/20 flex-shrink-0"
             >
               <FiSend size={16} />
             </button>

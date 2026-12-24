@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ml_pipeline.semantic_matcher import semantic_jd_match
+from services.chat_service import generate_recruiter_chat_reply
 from services.interview_engine import (
     generate_tailored_questions,
     grade_answer_against_rubric,
@@ -67,6 +68,18 @@ class CareerRoadmapRequest(BaseModel):
 class CareerRoadmapResponse(BaseModel):
     roadmap: list[dict[str, Any]]
     estimated_timeline: str
+
+
+class RecruiterChatMessage(BaseModel):
+    role: str
+    content: str = ""
+    text: str = ""
+
+
+class RecruiterChatRequest(BaseModel):
+    message: str
+    history: list[RecruiterChatMessage] = Field(default_factory=list)
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class GithubStatsRequest(BaseModel):
@@ -824,3 +837,19 @@ async def get_user_analytics():
         ],
         "applications_status": {"applied": 14, "interviews": 4, "offers": 2},
     }
+
+
+# ─── 15. CONVERSATIONAL AI RECRUITER CHATBOT (GPT-POWERED) ───
+@router.post("/chat")
+@limiter.limit(RATE_FEATURES_HVY)
+async def recruiter_chatbot(request: Request, req: RecruiterChatRequest):
+    history_payload = [
+        {"role": m.role, "content": m.content or m.text}
+        for m in req.history
+        if (m.content or m.text or "").strip()
+    ]
+    return await generate_recruiter_chat_reply(
+        message=req.message,
+        history=history_payload,
+        context=req.context,
+    )
